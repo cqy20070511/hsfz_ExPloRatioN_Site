@@ -15,7 +15,22 @@ await p.evaluate(()=>dev.hide())
 const result=await p.evaluate(({rooms,uv})=>{
  const shapes=[]
  dev.model.traverse(m=>{
- if(!m.isMesh||!m.material.map?.name?.startsWith('hsfz'))return
+ if(!m.isMesh)return
+ // The two live screens and the E403 whiteboard have their own full UVs.
+ const live=/^(东50[34]) · 一体机屏幕$/.exec(m.name)
+ if(live){
+   if(!m.material.map?.isCanvasTexture)throw Error('Missing live screen: '+m.name)
+   shapes.push([live[1],'front','live'])
+ }
+ if(m.material.name==='东403 · 娱乐白板'){
+   const a=m.geometry.attributes,pt=m.geometry.boundingSphere.center
+   const [x,z]=dev.roomPoint(1,2,-4.822,-3.714)
+   if(a.position.count!==4||pt.distanceTo(new dev.T.Vector3(x,12.29+1.818,z))>.001||
+      a.uv.getX(0)!==0||a.uv.getY(0)!==1||a.uv.getX(3)!==1||a.uv.getY(3)!==0||
+      !m.material.map.isCanvasTexture||!dev.w.whiteboard403.art.ready)throw Error('Whiteboard position or UVs')
+   shapes.push(['东403','whiteboard','photo'])
+ }
+ if(!m.material.map?.name?.startsWith('hsfz'))return
  const g=m.geometry,A=g.attributes
  for(let i=0;i<A.position.count;i+=4){
   const mid=new dev.T.Vector3(),normal=new dev.T.Vector3().fromBufferAttribute(A.normal,i)
@@ -37,7 +52,8 @@ const result=await p.evaluate(({rooms,uv})=>{
  })
  return shapes
 },{rooms,uv})
-assert.equal(result.length,99);assert.equal(new Set(result.map(a=>a[0]+a[1])).size,99)
+const expected=Object.keys(rooms).flatMap(room=>[room+'front',room+'rear']).concat('东403whiteboard')
+assert.deepEqual(result.map(([room,layer])=>room+layer).sort(),expected.sort())
 console.log('Verified geometry, UV, direction and room ID for',result.length,'panels')
 for(const room of Object.keys(rooms)){
  const s=room[0]==='东'?1:-1,f=+room[1],i=room[3]-1
@@ -56,7 +72,9 @@ for(const room of Object.keys(rooms)){
   if(capture)await p.screenshot({path:'boardQa/'+id+'.jpg',quality:94})
  }
 }
-console.log('100 views',errors,'GL',await p.evaluate(()=>dev.renderer.getContext().getError()))
+const gl=await p.evaluate(()=>dev.renderer.getContext().getError())
+console.log('100 views',errors,'GL',gl)
+assert.equal(gl,0)
 assert.deepEqual(errors,[])
 }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

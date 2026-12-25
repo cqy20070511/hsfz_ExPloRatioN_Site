@@ -72,11 +72,27 @@ function studentSources() {
   console.log('StudentSource',Object.keys(result.metafile.inputs).length,'input files')
 }
 
+function bundle(entry) {
+  return buildSync({
+    entryPoints:[entry],bundle:true,minify:true,legalComments:'inline',write:false,charset:'utf8',
+    loader:{'.jpg':'dataurl','.html':'text','.css':'text'}
+  }).outputFiles[0].text
+}
+function whiteboard(){
+  const output=path.resolve(process.env.SHIPAI_BOARD_OUTPUT || '../../outputs/校园复原版/东403娱乐白板·轻量版.html')
+  const js=bundle('src/whiteboardOnly.js').replace(/<\/script/gi,'<\\/script')
+  fs.mkdirSync(path.dirname(output),{recursive:true})
+  fs.writeFileSync(output,`<!doctype html>
+<html lang="zh-Hans"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>东 403 · 高三 13 班娱乐白板</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#17383d;color:white;overflow:hidden}main{padding:2em;text-align:center}#board403::backdrop{background:radial-gradient(ellipse at top,#356567,#0a232a)}</style>
+</head><body><main>正在打开东 403 娱乐白板…</main><script>${js}</script></body></html>`)
+  console.log('Whiteboard',output,fs.statSync(output).size,'bytes')
+}
 function web() {
   const output = path.resolve(process.env.SHIPAI_WEB_OUTPUT || '../../outputs/校园复原版/聚清漫游.html')
-  const js = buildSync({
-    entryPoints:['src/main.js'],bundle:true,minify:true,legalComments:'inline',write:false,charset:'utf8'
-  }).outputFiles[0].text
+  const js = bundle('src/main.js')
   // Pack the four-channel light volume and all web materials into the offline edition.
   const lib='webSurfaces'
   const maps={}
@@ -99,5 +115,6 @@ switch(process.argv[2]){
   case 'validate': verifyExport(true); break
   case 'students': studentSources(); break
   case 'web': web(); break
-  default: throw Error('Expected export, validate, students or web')
+  case 'whiteboard': whiteboard(); break
+  default: throw Error('Expected export, validate, students, web or whiteboard')
 }

@@ -6,6 +6,8 @@ const assets=JSON.parse('__WEB_FINISHES__')
 const textures=new Map()
 export let texturesReady=false
 const loader=new T.TextureLoader(new T.LoadingManager(()=>{texturesReady=true}))
+// Canvas-backed surfaces must also be ready before the offline scene export.
+export const surfaceImages=new T.ImageLoader(loader.manager)
 export function sheet(name){
  if(textures.has(name))return textures.get(name)
  if(!assets[name])throw Error('Missing embedded material '+name)

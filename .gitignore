@@ -37,6 +37,8 @@ Thumbs.db
 local.properties
 
 # Local exports and captures
+/dist/
+/outputs/校园复原版/东403娱乐白板·轻量版.html
 /work/mobile/Project/
 /work/v8/ShipaiWindows/
 /work/v8/ShipaiChecks/

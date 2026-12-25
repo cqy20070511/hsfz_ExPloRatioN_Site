@@ -4,6 +4,7 @@ import pages from '../schoolBoards/uv.json'
 import {classPlate} from './classPlates.js'
 import {sheet} from './surfaceLibrary.js'
 import {bays,withRoom,rise,scale} from './plan.js'
+import {mountWhiteboard403} from './whiteboard403.js'
 
 // Original short notes on the two sliding leaves. The LCD and the entire
 // rear chalkboard use photographs, packed offline by bakeBoards.cjs.
@@ -91,7 +92,8 @@ export function roomMedia(w,side,title,F,chalk,noticeBoard){
          // Keep the whole 东504 drawing between the open corridor and balcony
          // doors, facing the centre aisle. Match the photograph's full aspect.
          const sprint=wall==='class504'
-         noticeBoard(w,y,meeting||sprint?-3.02:2.083,lesson==='interactive',meeting)
+         if(room==='东403')mountWhiteboard403(w,y)
+         else noticeBoard(w,y,meeting||sprint?-3.02:2.083,lesson==='interactive',meeting)
          const src=pages.rear[wall]
          const [W,x]=sprint?[4.40,.20]:meeting?[4.92,-.01]:[5.035,-.98]
          const height=W*scale/src[5],H=sprint?height:Math.min(1.49,Math.max(1.15,height)),Y=y+1.82

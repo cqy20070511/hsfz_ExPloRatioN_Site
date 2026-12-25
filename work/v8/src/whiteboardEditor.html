@@ -1,0 +1,73 @@
+<header class="wbTop">
+  <div class="wbBadge" aria-hidden="true"><svg viewBox="0 0 36 36">
+    <path d="M4 9q14-7 28 0v15q-3 5-14 9Q7 29 4 24Z"/><path d="M10 14l3-2v12m6-11q7-3 7 1.4c0 2.2-2.1 3-4.6 3 6.8-.4 6.3 8-2.9 5.8"/>
+  </svg></div>
+  <div class="wbHeading"><h2 id="wbTitle">娱乐白板</h2><span>致知楼 · 东 403　高三 13 班</span></div>
+  <span id="wbState" role="status"></span>
+  <button data-action="done" class="wbPrimary"><svg viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>完成</button>
+</header>
+<div class="wbBody">
+  <div class="wbStage" tabindex="0" aria-label="白板画布，可用滚轮或双指缩放">
+    <div class="wbFrame"></div>
+    <div class="wbCursor" hidden></div>
+  </div>
+  <aside aria-label="白板工具">
+    <div class="wbTools" role="group" aria-label="编辑工具">
+      <button data-tool="hand"><svg viewBox="0 0 24 24"><path d="M7 12V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-6.6a1.5 1.5 0 0 1 3 0V12 7.5a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7c-3 0-5-1.6-6.7-4.6L2.7 13c-1.2-2.3 1.2-3.8 2.7-2L7 13Z"/></svg>查看</button>
+      <button data-tool="pen"><svg viewBox="0 0 24 24"><path d="m4 15 12-12a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1zM5 14l5 5m3-13 5 5M3 21h9"/></svg>画笔</button>
+      <button data-tool="text"><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3m-8-3v16m-4 0h8"/></svg>文字</button>
+      <button data-tool="erase"><svg viewBox="0 0 24 24"><path d="m6 20-4-4a2 2 0 0 1 0-3L12 3a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-8 8zm0-11 10 9m-4 2h10"/></svg>板擦</button>
+    </div>
+    <div class="wbSettings">
+      <div class="wbColors" role="group" aria-label="笔迹颜色"></div>
+      <label class="wbSize"><span>粗细</span><input type="range" aria-label="画笔粗细"><output></output></label>
+      <button data-action="blank" hidden>擦空整板</button>
+      <p id="wbHint"></p>
+    </div>
+    <div class="wbZoom">
+      <button data-action="out" aria-label="缩小"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button data-action="fit" aria-label="显示全板" title="显示全板">100%</button>
+      <button data-action="in" aria-label="放大"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+    </div>
+    <div class="wbHistory">
+      <button data-action="undo" title="撤销 Ctrl+Z"><svg viewBox="0 0 24 24"><path d="M3 10h11a6 6 0 0 1 0 12M8 5l-5 5 5 5"/></svg>撤销</button>
+      <button data-action="redo" title="重做 Ctrl+Y"><svg viewBox="0 0 24 24"><path d="M21 10H10a6 6 0 0 0 0 12m6-17 5 5-5 5"/></svg>重做</button>
+    </div>
+    <div class="wbFiles">
+      <button data-action="reset"><svg viewBox="0 0 24 24"><path d="M4 5v6h6m-6 0a8.6 8.6 0 1 1 .5 5M12 7v5l3 2"/></svg>恢复原板</button>
+      <button data-action="files"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>导出 / 导入</button>
+    </div>
+    <small>修改只保存在当前浏览器</small>
+  </aside>
+</div>
+<dialog class="wbPopup" id="wbText" aria-labelledby="wbTextTitle">
+  <form>
+    <h3 id="wbTextTitle">写一段话</h3>
+    <textarea rows="3" aria-label="白板文字" placeholder="写在白板上的话…" autofocus></textarea>
+    <div class="wbColors" role="group" aria-label="文字颜色"></div>
+    <label class="wbSize"><span>字号</span><input type="range" aria-label="文字大小"><output></output></label>
+    <label class="wbClean"><input type="checkbox" checked>给文字留白</label>
+    <p role="status"></p>
+    <footer><button type="button" class="wbDelete">删除</button><button type="button" data-dismiss>取消</button><button type="submit" class="wbPrimary">写上去</button></footer>
+  </form>
+</dialog>
+<dialog class="wbPopup" id="wbFiles" aria-label="导出与导入">
+  <h3>带走这块白板</h3>
+  <p>图片适合分享。用白板副本可以在另一台设备上接着改。</p>
+  <button data-action="image">保存图片 <span>PNG</span></button>
+  <button data-action="export">导出可编辑副本 <span>JSON</span></button>
+  <button data-action="import">导入白板副本 <span>JSON</span></button>
+  <input type="file" accept="application/json,.json" hidden>
+  <p role="alert"></p>
+  <footer><button data-dismiss>返回</button></footer>
+</dialog>
+<dialog class="wbPopup" id="wbConfirm" aria-labelledby="wbConfirmTitle">
+  <h3 id="wbConfirmTitle"></h3>
+  <p>将替换这台设备上当前的白板内容。操作后可以撤销。</p>
+  <footer><button data-dismiss autofocus>取消</button><button class="wbPrimary"></button></footer>
+</dialog>
+<dialog class="wbPopup" id="wbPhoto" aria-label="保存白板图片">
+  <img alt="东 403 娱乐白板">
+  <p>手机上也可以长按图片保存。</p>
+  <footer><button data-dismiss>返回</button><a class="wbPrimary" download="东403-娱乐白板.png">下载图片</a></footer>
+</dialog>

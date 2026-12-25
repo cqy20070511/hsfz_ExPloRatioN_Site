@@ -13,6 +13,20 @@ pwsh -File work/v8/rebuild20.ps1 -Steps Web
 
 生成的单文件页面位于 `outputs/校园复原版/聚清漫游.html`，可直接用浏览器打开。要同时生成黑板报图集，使用 `npm run build --prefix work`。网页自动化检查使用 `npm test --prefix work`，需要本机安装 Chrome。
 
+### 预览东 403 白板与网站分包
+
+安装上面的依赖后，在仓库根目录运行以下命令。
+
+~~~powershell
+npm run build:site --prefix work
+npm run build:whiteboard --prefix work
+npm run test:whiteboard --prefix work
+~~~
+
+第一条命令重建单文件游戏，并运行 Netlify 的 `node build.mjs`。该脚本从单文件游戏取出页面和脚本，沿用 `public/index.html` 的下载进度和重试逻辑，按字节分包到 `dist/game`，仅在站点版本开启同游。发布目录为 `dist`。用 HTTP 服务器预览时，在网址末尾加 `#board=E403` 可直达白板。单文件游戏也支持这一入口及 `#p=321`。
+
+第二条命令在 `outputs/校园复原版` 生成可离线打开的 `东403娱乐白板·轻量版.html`，无需加载校园。它与校园内的白板使用同一套工具和副本格式。第三条命令用 Chrome 检查桌面与模拟触屏的编辑、保存、导入导出，以及 50 间教室的前后墙和白板位置。
+
 ## 用已保存的 Unity 场景构建
 
 通过 Unity Hub 安装 `work/v8/ShipaiUnity/ProjectSettings/ProjectVersion.txt` 记录的编辑器版本（本版为 6000.7.1f1），在本机完成激活。Windows 版使用 x86-64 和 Mono。Android 版需安装同一编辑器版本的 Android Build Support、OpenJDK、SDK 和 NDK，在 Unity 的外部工具设置中选用随编辑器安装的工具，并确认 SDK 含 Android API 36。首次使用可能需要联网解析 Unity 包和 Gradle 依赖。
