@@ -49,7 +49,7 @@ export function classroomComputer(model,p,$,panel){
 }
 
 
-export function campusInteraction({w,p,water,shop,mv,students,doors,school,computer,meeting,office,gym,piano,cats,$,toast,face,getYaw,reset}){
+export function campusInteraction({w,p,water,shop,mv,students,doors,school,computer,meeting,whiteboard,office,gym,piano,cats,$,toast,face,getYaw,reset}){
   const pin=$('focusPin'),actions=$('actions'),enter=$('enter'),cycle=$('cycle')
   const direction=new Vector3(),projected=new Vector3()
   // Seated activities keep their seats independently of the sky clock.
@@ -95,6 +95,7 @@ export function campusInteraction({w,p,water,shop,mv,students,doors,school,compu
     office.targets(add)
     if(meeting.nearby())add('computer',meeting,meeting.point,meeting.text,5)
     if(computer.nearby())add('computer',computer,computer.point,'开启一体机',4)
+    if(whiteboard.nearby(yaw))add('whiteboard',whiteboard,whiteboard.point,'娱乐白板',4.5)
     if(piano.nearby())add('piano',piano,piano.point,'弹钢琴',4)
     if(balcony)add('balcony',balcony,{...balcony,y:balcony.Y+1.12},balcony.goal?'关阳台门':'开阳台门',3)
     if(door)add('door',door,{x:door.x,y:door.y+1.17,z:door.z},(door.goal?'关':'开')+(door.front?'前门':'后门'),1)
@@ -146,7 +147,7 @@ export function campusInteraction({w,p,water,shop,mv,students,doors,school,compu
     if(item.type==='water')water.use(d)
     if(item.type==='shop')shop.use(d)
     if(item.type==='gym')return false
-    if(item.type==='computer'||item.type==='piano'){d.open();return true}
+    if(item.type==='computer'||item.type==='piano'||item.type==='whiteboard'){d.open();return true}
     if(item.type==='door'&&!school.toggle(d))toast('门口有遮挡，请退后一步')
     if(item.type==='balcony')doors.toggle(d)
     if(item.type==='seat'){
@@ -160,7 +161,7 @@ export function campusInteraction({w,p,water,shop,mv,students,doors,school,compu
     return true
   }
   function marker(cam){
-    const point=current?.point
+    const point=current?.type==='whiteboard'?whiteboard.pin:current?.point
     if(!point||!enabled){pin.hidden=true;return}
     projected.copy(point).project(cam)
     pin.hidden=Math.abs(projected.x)>1||Math.abs(projected.y)>1||Math.abs(projected.z)>1

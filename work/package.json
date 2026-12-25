@@ -9,6 +9,9 @@
   "version": "2.1.0",
   "scripts": {
     "build": "cd v8 && node prepare20.cjs web && node schoolBoards/gallery.cjs",
+    "build:site": "node v8/prepare20.cjs web && cd .. && node build.mjs",
+    "build:whiteboard": "cd v8 && node prepare20.cjs whiteboard",
+    "test:whiteboard": "cd v8 && node boardQa/whiteboard403.cjs && node boardQa/walk.cjs",
     "test": "cd v8 && node examQa/play.cjs && node examQa/phone.cjs && node northEdgeCheck.cjs"
   }
 }

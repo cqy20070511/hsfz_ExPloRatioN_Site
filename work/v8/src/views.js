@@ -446,3 +446,9 @@ views.push(
  ['看台 · 最高排','从后梯出来，朝操场看去',41.5104,6.25,-88.0623,-0.51428,0.20944,0.9622],
  ['看台 · 北侧后梯','从主席台另一侧的楼梯返回架空层',69.0093,0.069,-110.4623,-1.45676,-0.27925,0.9622]
 )
+
+// Leave the original camera numbers intact. Stand in the rear aisle, clear
+// of both the last row of chairs and the two swinging balcony door leaves.
+const [whiteX,whiteZ]=roomPoint(1,2,-3.56,-3.71)
+export const whiteboardView=views.length
+views.push(['东 403 · 娱乐白板','高三13班 · 后黑板右侧',whiteX,3*4.05+rise,whiteZ,yawDelta(1,2),-.142,1.07])

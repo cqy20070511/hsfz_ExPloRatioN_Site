@@ -6,7 +6,7 @@ fs.mkdirSync(root+'/Textures',{recursive:true})
 const maps={}
 for(const file of fs.readdirSync('webSurfaces').filter(f=>f.endsWith('.webp')))
  maps[path.basename(file,'.webp')]=fs.readFileSync('webSurfaces/'+file).toString('base64')
-const script=require('esbuild').buildSync({entryPoints:['export.js'],bundle:true,write:false}).outputFiles[0].text
+const script=require('esbuild').buildSync({entryPoints:['export.js'],bundle:true,write:false,loader:{'.jpg':'dataurl'}}).outputFiles[0].text
  .replace('__WEB_FINISHES__',()=>JSON.stringify(JSON.stringify(maps)).slice(1,-1))
 const b=await chromium.launch({channel:'chrome',headless:true})
 try{

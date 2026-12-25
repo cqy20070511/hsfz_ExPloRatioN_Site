@@ -19,6 +19,7 @@ import {duskSky} from './dusk.js'
 import {doorSystem} from './terrace.js'
 import {schoolDoorSystem} from './schoolDoors.js'
 import {campusInteraction,classroomComputer} from './campusInteraction.js'
+import {whiteboardInteraction} from './whiteboardInteraction.js'
 import {diagram} from './diagram.js'
 import {roomPoint,approach,bays,frontSign,lessonYaw,bayT,rise} from './plan.js'
 import {setGymShow,tickGymShow} from './auditorium.js'
@@ -27,7 +28,7 @@ import {planeReflections} from './planeReflections.js'
 import {campusCulling} from './frustum.js'
 import {pipeline} from './shade.js'
 import {precipitation} from './weather.js'
-import {views,firstCatView,firstMovementView,class504View,photoViews,lunchView} from './views.js'
+import {views,firstCatView,firstMovementView,class504View,photoViews,lunchView,whiteboardView} from './views.js'
 import {catLife} from './catLife.js'
 import {liftSystem} from './junction.js'
 import * as T from 'three'
@@ -108,6 +109,7 @@ function start(){
     yaw=p.x>0?-.78:.78;pitch=.18;mode(true);reset();toast(name+'电梯 · 按 1 至 6 选层')
   },toast)
   const computer=classroomComputer(model,p,$,panel),meeting=meetingScreen(model,p,$,panel)
+  const whiteboard=whiteboardInteraction({w,model,p,panel,toast,mv})
   scene.add(cam)
   const water=campusWater(scene,p,toast),shop=campusShop(p,cam,toast)
   const office=officeEvents({scene,avatar,p,$,toast,panel})
@@ -115,7 +117,7 @@ function start(){
   const piano=lobbyPiano({scene,p,avatar,panel,$})
   const cats=catLife({scene,mv,p,$,sound:walkingSound})
   let savedLens=1
-  const interaction=campusInteraction({w,p,water,shop,mv,students,doors,school,computer,meeting,office,gym,piano,cats,$,toast,reset,getYaw:()=>yaw,
+  const interaction=campusInteraction({w,p,water,shop,mv,students,doors,school,computer,meeting,whiteboard,office,gym,piano,cats,$,toast,reset,getYaw:()=>yaw,
     face:(a,b)=>{yaw=a;pitch=b;avatar.root.rotation.y=-a;lens(1);interact()}})
   const clock=campusClock({scene,w,sun,ambient,localLight,sky,renderer,button:$('time'),air:()=>air,
     onSeek:m=>{
@@ -166,7 +168,7 @@ function start(){
     if(title.includes('棋艺社')||festival)chessDay(title.includes('棋艺社'))
     if(index===10||index===16||title.startsWith('舞台')||title.startsWith('体育馆 · ')||title.startsWith('礼堂 · ')){show=index!==16;setGymShow(model,show)}
     if(typeof flag==='boolean')banners(flag)
-    if(index>=104){
+    if(index>=104&&index!==whiteboardView){
       const here=doors.nearby()
       if(here&&here.goal===0)doors.toggle(here)
     }
@@ -174,6 +176,7 @@ function start(){
     if(index===firstMovementView){mode(false);distance=zoom}
     if(/^(体育馆四楼礼堂|上场前的礼堂|舞台 · |体育馆 · 手机星海|礼堂 · )/.test(title))lens(focal*Math.min(1,Math.max(.38,cam.aspect*.85)))
     else if(bowl&&!nearCat)lens(Math.min(1.43,Math.max(.45,cam.aspect*.92)))
+    else if(index===whiteboardView)lens(Math.min(focal,cam.aspect*1.29,innerHeight<=510?1:focal))
     else if(index===lunchView)lens(focal*Math.min(1,Math.max(.225,cam.aspect*.606)))
     else if(index>=photoViews)lens(focal*Math.min(1,Math.max(.389,cam.aspect*.91)))
     else if(index===class504View)lens(Math.min(focal,cam.aspect*(cam.aspect<1?1.15:.975)))
@@ -249,6 +252,7 @@ function start(){
     if(tab==='clock')dial.close()
     if(tab==='meeting')meeting.close()
     if(tab==='desktop')computer.close()
+    if(tab==='whiteboard')whiteboard.close()
     if(tab==='piano'){piano.close();lens(savedLens)}
     if(tab==='radio'||tab==='paper')office.close()
     if(next)cats.stop()
@@ -259,6 +263,7 @@ function start(){
     if(tab==='clock'){interact();$('modal').hidden=true;dial.open();return}
     if(tab==='meeting'){interact();meeting.show();return}
     if(tab==='desktop'){interact();computer.show();return}
+    if(tab==='whiteboard'){interact();whiteboard.show();return}
     if(tab==='bag'){interact();loot.inventory();$('bagPanel').showModal();return}
     if(tab==='piano'){interact();savedLens=cam.zoom;lens(1);piano.show();return}
     $('viewFilter').hidden=tab!=='views'
@@ -277,7 +282,7 @@ function start(){
     document.querySelector('.sheet').scrollTop=0
     if(tab==='views'){
       $('heading').textContent='实景机位'
-      $('sub').textContent='209–213 试翻越，201–208 找猫，200 弹钢琴，190 去天文台。'
+      $('sub').textContent='输入「东403」看娱乐白板，209–213 试翻越，201–208 找猫，200 弹钢琴，190 去天文台。'
     }
     if(map){
       hitMap=drawMap($('atlas'),p,yaw,collected,true)
@@ -298,6 +303,7 @@ function start(){
   $('atlas').onclick=e=>{let r=$('atlas').getBoundingClientRect(),i=hitMap((e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*1130/r.height);if(i>=0)travel(i)}
   const rows=[['W A S D  /  左下摇杆','行走'],['Shift  /  奔跑键','按住奔跑'],['鼠标拖动  /  方向键','转动视角'],['单击画面  /  Esc','锁定或释放鼠标'],['V  /  滚轮','切换视角或调节距离'],['M  /  L','校园地图或教学区楼层图'],['数字 1–6','电梯内选择楼层'],['P  /  C','实景机位或切换毕业长联和彩旗'],['J','体育馆演出与校景切换'],['空格  /  跳跃','原地起跳或在行走、奔跑中起跳，可在空中调整方向'],['Z  /  翻越','靠近并面向矮墙、栏杆、闸机或打开的窗格。金色亮起时可以翻越。'],['F  /  拾取','靠近标有名称的物品后拾取，按 I 查看背包'],['I  /  背包','查看随身物品。数学周练卷在东南角五楼办公室，拾取后可从背包阅读。'],['E  /  点按提示','开关门、落座和起身、操作广播、摸猫、弹琴等'],['X  /  换目标','切换附近的互动目标'],['东 503 · 一体机','靠近前黑板按 E，点图标或按 1–3 打开应用页，Esc 返回桌面或关机'],['东 504 · 一体机','靠近讲台按 E 查看班会课件，可放大、关机和重新播放'],['K  /  N','切换食堂隔板或修业楼棋艺社摊位'],['G  /  滚轮','俯瞰校园或缩放模型'],['T  /  右上角时间','拖动表盘或输入时间。每 5 秒过 1 分钟，调时只改变光照和天气'],['B','开关环境音'],['Q','切换接触阴影，低性能设备可关闭'],['U  /  H','全屏或隐藏界面'],['R  /  ?','返回聚清园或查看帮助']]
   rows.splice(9,0,['格物楼 · 一楼钢琴','机位 200。靠近按 E 弹琴，Z、Q、I 对应 C3、中央 C、C5。按住空格延音，Esc 离开。'])
+  rows.splice(9,0,['东 403 · 娱乐白板','高三 13 班后黑板右侧。靠近按 E 或点白板，滚轮或双指缩放，可写字、擦除和恢复原板。修改保存在当前浏览器。'])
   rows.splice(9,0,['校园猫 · 201–208','奥翔楼一楼和门口有 3 只，东楼以东有 5 只。靠近按 E 或点提示摸摸它，按 X 换一只。开启环境音可听到呼噜声。'])
   $('keys').innerHTML=rows.map(([a,b])=>'<div class="row"><b>'+a+'</b><span>'+b+'</span></div>').join('')
   const credit=document.createElement('p')
@@ -364,6 +370,7 @@ function start(){
     if(tab==='radio'||tab==='paper'){office.key(e);return}
     if(tab==='meeting'){meeting.key(e);return}
     if(tab==='desktop'){computer.key(e);return}
+    if(tab==='whiteboard')return
     if(tab==='views'&&e.target!==$('findView')&&/^[0-9]$/.test(e.key)){
       e.preventDefault();$('findView').focus();$('findView').value=e.key;filterViews();return
     }
@@ -434,6 +441,9 @@ function start(){
   }
   cn.onpointerup=e=>{
     if(!look||look.id!==e.pointerId)return
+    if(e.button===0&&look.dist<(e.pointerType==='mouse'?4:12)&&canMove()&&!moves.state&&whiteboard.tap(e,cam)){
+      look=null;return
+    }
     if(e.pointerType==='mouse'&&look.dist<4&&e.button===0&&cn.requestPointerLock){
       try{cn.requestPointerLock()?.catch(()=>toast('按住鼠标拖动环视'))}catch{}
     }
@@ -459,6 +469,8 @@ function start(){
     blocked:()=>!!(tab||air||lifts.riding||lifts.onboard||cats.active||moves.state),
     view:()=>{mode(false);pitch=-.085;if(innerWidth<innerHeight)zoom=5.9;distance=zoom}})
   function frame(now){
+    // Leave frame time for drawing on mobile while keeping party updates live.
+    if(tab==='whiteboard'&&now-last<125){requestAnimationFrame(frame);return}
     let dt=Math.max(.0001,Math.min(.08,(now-last)/1000));last=now;t+=dt
     w.gardenReaders(p)
     clock.tick(now,tab==='clock'||!$('cover').hidden)
@@ -578,6 +590,7 @@ function start(){
   }
   if(location.hash==='#test')window.dev={planar,sky,foliage,crowd,moves,loot,action,cats,lightField,water,shop,students,doors,school,interaction,computer,avatar,compose,localLight,T,bays,goRoom,showFloor,roomPoint,approach,p,w,mv,lifts,scene,cam,travel,visit,views,lens,portal,gym,renderer,change,place,model,mode,clock,face:(a,b=.012)=>{yaw=a;pitch=b;distance=zoom;avatar.root.rotation.y=-a},pos:(x,y,z)=>{moves.cancel();interaction.end();p.set(x,y,z);reset();updateArea()},hide:()=>$('hud').hidden=true}
   const goToView=()=>{
+    if(location.hash==='#board=E403'||(!location.hash&&location.pathname.endsWith(encodeURIComponent('·东403娱乐白板.html'))))return visit(whiteboardView)
     if(!location.hash&&location.pathname.endsWith(encodeURIComponent('·校友廊与看台后梯.html'))){
       const gate=views.findIndex(v=>v[0]==='校友廊 · 田径场闸门')
       if(gate>=0)return visit(gate)
