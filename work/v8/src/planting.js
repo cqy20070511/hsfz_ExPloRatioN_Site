@@ -130,15 +130,23 @@ export function preparePlanting(w){
  const wood=barkTexture()
  w.materials.bark=new T.MeshLambertMaterial({map:wood,name:'bark',vertexColors:true})
 }
-function limb(w,p,q,r,t,n=6){
+function limb(w,p,q,r,t,n=6,colour='#8d7d6d'){
  const profile=stemProfile(r,t,n,p.y<0&&n>=10)
  const len=p.distanceTo(q),rot=new T.Quaternion().setFromUnitVectors(axis,q.clone().sub(p).normalize())
  w.add(profile,(p.x+q.x)/2,(p.y+q.y)/2,(p.z+q.z)/2,r,len*1.055,r,
-   '#8d7d6d',0,'bark',rot,{x:p.x*.38,y:p.y*.58,w:Math.max(.39,Math.round(turn*r)),h:len*.58})
+   colour,0,'bark',rot,{x:p.x*.38,y:p.y*.58,w:Math.max(.39,Math.round(turn*r)),h:len*.58})
 }
 const green=['#7aa364','#6e9f55','#a1bc6a','#5f8d66','#9db85d','#688e54']
 export function broadleaf(w,x,z,H,R,pink,full){
  preparePlanting(w)
+ // Queue trunks in world coordinates. Collisions remain at the surveyed roots.
+ if(w.grove&&!w.buildingTree){
+   const f=w.frame,p=w.plan
+   let X=f.x+x*f.c+z*f.s,Z=f.z-x*f.s+z*f.c
+   if(p){X=p.x+(X-p.x)*p.k;Z=p.z+(Z-p.z)*p.k}
+   ;(w.grove??=[]).push({x:X,z:Z,y:w.levelY||0,H,R:R*(p?.k??1),pink,full,far:w.name==='天际线'||w.name==='校界'})
+   return
+ }
  const far=w.name==='天际线'||w.name==='校界'
  const rand=rng(938331^Math.round(1000*x)^Math.round(9371*z))
  const dx=(rand()-.5)*R*.21,dz=(rand()-.5)*R*.19
@@ -167,7 +175,7 @@ export function broadleaf(w,x,z,H,R,pink,full){
      'canopy',rot,uv[g?5+Math.floor(rand()*2):Math.floor(rand()*5)])
   }
  }
- const N=far?6:full?10:8,spin=turn*rand()
+ const N=far?6:full?11:8,spin=turn*rand()
  for(let i=0;i<N;i++){
    const a=i*2.4+spin,b=i/N
    const start=fork.clone().lerp(top,b*.97)
@@ -186,7 +194,12 @@ export function broadleaf(w,x,z,H,R,pink,full){
        p=point(mid,a+j*(1.01+.45*rand()),.43*R,(end.y-mid.y)*(.41+rand()*.61))
        limb(w,mid,p,.018*R,.005*R,4)
       }
-      tuft(p,R*(.67+.3*rand()),a+j)
+      tuft(p,R*(.64+.27*rand()),a+j)
+      if(full&&j!==0){
+        const tip=point(p,a+j*.86,R*.23,R*(.07+.13*rand()))
+        limb(w,p,tip,.009*R,.0025*R,4)
+        tuft(tip,R*(.32+.18*rand()),a-j)
+      }
     }
    }
  }
@@ -258,4 +271,63 @@ export function shrub(w,x,y,z,rx,ry,rz,col,angle){
    w.add(size>.28?folded:plane,u,v,s,Math.max(.035,rx)*1.55,ry*1.6,rz*1.61,
      color,PI/2-a,'canopy',rot,uv[bloom?10:leaf])
  }
+}
+
+// High branching street trees. Keep the arcade open at eye level and leave
+// holes between the outer clusters so that real sunlight reaches the paving.
+export function avenueTree(w,x,z,height,r,lean){
+ preparePlanting(w)
+ const rand=rng(181045^Math.round(100*x)^Math.round(7777*z))
+ const base=new T.Vector3(x,-.02,z)
+ const radius=.144+rand()*.081
+ const shift=(p,a,length,dy)=>new T.Vector3(p.x+length*cos(a),p.y+dy,p.z+length*sin(a))
+ const fork=shift(base,rand()*turn,.37,2.76+rand()*1.18)
+ const bend=shift(fork,rand()*turn,.51,1.4+rand()*.56)
+ const top=new T.Vector3(x+lean,height,z+rand()-.5)
+ const stem=(a,b,R,t,n=6)=>limb(w,a,b,R,t,n,'#66594f')
+ stem(base,fork,radius,radius*.74,10)
+ stem(fork,bend,radius*.766,radius*.554,8)
+ stem(bend,top,radius*.572,.043,7)
+ const spin=rand()*turn,tint=new T.Color(['#74965a','#6d9250','#7d9951','#54764e'][Math.floor(rand()*4)])
+ function sprayAt(p,size){
+   for(let i=0;i<6;i++){
+     const a=spin+i*2.39+rand(),d=size*(.76+.46*rand())
+     const t=shift(p,a,(.16+.19*rand())*size,(rand()-.45)*.48*size)
+     const color=tint.clone().multiplyScalar(.72+.28*rand()+.44*i/6)
+     const q=new T.Quaternion().setFromEuler(new T.Euler(-.13-rand()*1.56,0,rand()-.5))
+     w.add(i%2?spray:folded,t.x,t.y,t.z,d,.79*d,d,color,a,'canopy',q,uv[Math.floor(rand()*5)])
+   }
+ }
+ for(let i=0;i<10;i++){
+   const a=spin+i*2.4+rand()*.57,u=i/10
+   const start=i<2?fork.clone().lerp(bend,i*.27):bend.clone().lerp(top,u*.88)
+   const reach=r*(.61+rand()*.38)*(1-u*.38)
+   const end=shift(top,a,reach,r*(.89*u-.26+.24*rand()))
+   const mid=shift(start,a+(rand()-.5)*.88,reach*.46,(end.y-start.y)*(.4+rand()*.34))
+   const elbow=mid.clone().lerp(end,.42)
+   elbow.z+=rand()-.5;elbow.y+=rand()*.43
+   const width=radius*(.54-u*.32)
+   stem(start,mid,width,width*.61);stem(mid,elbow,width*.64,width*.42,5);stem(elbow,end,width*.42,.015,5)
+   sprayAt(end,r*(.44+.22*rand()))
+   for(const s of [-1,1]){
+     const from=s<0?mid:elbow
+     const spur=shift(from,a+s*(.74+rand()*.84),r*(.14+.26*rand()),(end.y-from.y)*.75+rand()*.79)
+     stem(from,spur,width*.34,.013,5)
+     sprayAt(spur,r*(.38+rand()*.23))
+     const tip=shift(spur,a+s*.66,.92,.25+rand()*.69)
+     stem(spur,tip,.017,.007,4)
+     sprayAt(tip,r*.317)
+     // A second, thinner fork breaks the regular edge of the avenue crowns.
+     const fan=shift(tip,a+s*1.47,r*.185,-r*.104)
+     stem(tip,fan,.012,.004,4)
+     const fine=r*.317
+     for(let j=0;j<4;j++){
+       const yaw=a+s*j*1.58
+       const bud=shift(fan,yaw,fine*.25,(j-1.5)*fine*.095)
+       const q=new T.Quaternion().setFromEuler(new T.Euler(-.41-j*.29,0,.22*s))
+       w.add(folded,bud.x,bud.y,bud.z,fine*.95,fine*.81,fine,tint,yaw,'canopy',q,uv[(i+j)%5])
+     }
+   }
+ }
+ sprayAt(top,r*.72)
 }

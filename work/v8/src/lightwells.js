@@ -1,5 +1,5 @@
 import {Shape, Path, ExtrudeGeometry, Vector2} from 'three'
-import {cut,along,rise,bays,aperture,edge,withRoom,coords,northLanding,approachSlab,classroomSlab} from './plan.js'
+import {cut,edge,along,rise,bays,aperture,withRoom,northLanding,galleryOutline,innerCorner,hall,classroomSlab} from './plan.js'
 import {lockers} from './wing.js'
 import {mountClassPlates} from './classPlates.js'
 const F=4.05,pi=Math.PI,ivory='#f0efe8',cerulean='#82bdde',steel='#b7c4be'
@@ -52,7 +52,7 @@ function perimeter(w,s,i,j){
   const {start,base,q,end,length,depth}=bays[i],Y=F*j+rise
   const to=([x,z])=>[s*along(bays[i],x),base+q*z]
   const B=[length,1.04-depth],terminal=i>=3
-  const outline=approachSlab(i).map(to)
+  const outline=galleryOutline(s,i)
   const hole=aperture.map(to)
   // A real through-cut, aligned from the second floor to the sixth.
   slab(w,outline,Y,hole)
@@ -85,10 +85,7 @@ function perimeter(w,s,i,j){
 // The diagonal north wall of 05 terminates the classroom gallery. The outer
 // side of this return links the last round window to the garden windows.
 function corner(w,s){
-  const [A,B]=[coords(s,4,5*s,2.27),coords(s,4,5*s,-6+cut)]
-  const a=[s*A[0],A[1]],b=[s*B[0],B[1]],p=[s*10.567,13.253]
-  const back=bays[4].start
-  const outline=[[s*4.4,5.5],p,b,a,[s*back,a[1]],[s*back,5.5]]
+  const outline=innerCorner(s),[,p,b]=outline,back=bays[4].start
   for(let j=1;j<=6;j++){
     const Y=j*F+rise
     slab(w,outline,Y,null,j===6?'#d3c4ae':'#b4d6d2')
@@ -112,10 +109,12 @@ function corner(w,s){
   }
 }
 export function wingFloors(w,s){
+  const centerT=(hall.start+hall.end)/2,centerV=(hall.outer+hall.inner)/2
+  const length=hall.end-hall.start,width=hall.inner-hall.outer
   for(let j=1;j<=5;j++){
     const y=j*F+rise
-    w.box(0,y-.15,3.89,50,.3,3.22,'#cedfda',0,'floor')
-    w.hit(0,y-.15,3.89,50,.3,3.22)
+    w.box(centerT,y-.15,centerV,length,.3,width,'#cedfda',0,'floor')
+    w.hit(centerT,y-.15,centerV,length,.3,width)
     w.box(0,y+.012,3.821,50,.023,3.04,'#b9d5d0',0,'runner')
     for(let t of [-24,-18,-12,-6,0,6,12,18,24]){
       w.box(t,y+3.59,3.88,.193,.34,3.174,ivory)

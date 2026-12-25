@@ -77,18 +77,17 @@ function web() {
   const js = buildSync({
     entryPoints:['src/main.js'],bundle:true,minify:true,legalComments:'inline',write:false,charset:'utf8'
   }).outputFiles[0].text
-  // Web-only, local and offline. The normal/roughness pairs are built by bakeFinishes.cjs.
+  // Pack the four-channel light volume and all web materials into the offline edition.
   const lib='webSurfaces'
   const maps={}
   for(const file of fs.readdirSync(lib).filter(x=>/\.webp$/.test(x)))
     maps[path.basename(file,'.webp')]=fs.readFileSync(lib+'/'+file).toString('base64')
-  const light=fs.readFileSync(lib+'/indirect.rg.gz').toString('base64')
+  const light=fs.readFileSync(lib+'/lighting.rgba.gz').toString('base64')
   const license = read(path.resolve(path.dirname(require.resolve('three')),'../LICENSE'))
   const template = read('src/base.html')
   assert.equal(template.split('/*GAME*/').length,2,'Missing gameplay script placeholder')
   const html=template.replace('/*GAME*/',()=>js.replace('__LIGHT_VOLUME_DATA__',light).replace('__WEB_FINISHES__',JSON.stringify(JSON.stringify(maps)).slice(1,-1)).replace(/<\/script/gi,'<\\/script'))
     .replace('</head>',()=>'<!--\n'+license+'-->\n</head>')
-    .replace('· 小阳台版</title>','· 2.1</title>')
   fs.mkdirSync(path.dirname(output),{recursive:true})
   fs.writeFileSync(output+'.tmp',html)
   fs.renameSync(output+'.tmp',output)

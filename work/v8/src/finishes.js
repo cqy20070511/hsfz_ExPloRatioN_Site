@@ -143,9 +143,9 @@ export function finishes(materials){
     for(let i=0;i<=2;i++)for(let j=0;j<=2;j++){
       c.save();c.translate(i*512,j*512)
       if((i+j)%2===0){
-        c.fillStyle='#918f80';c.beginPath();c.arc(0,0,206,0,Math.PI*2);c.fill();c.stroke()
+        c.fillStyle='#979889';c.beginPath();c.arc(0,0,206,0,Math.PI*2);c.fill();c.stroke()
       }else{
-        c.fillStyle='#c6aea1'
+        c.fillStyle='#c4a79d'
         for(let k=0;k<4;k++){
           c.beginPath();c.moveTo(0,0);c.lineTo(0,108);c.bezierCurveTo(0,215,95,249,198,185)
           c.bezierCurveTo(237,86,207,0,112,0);c.closePath();c.fill();c.stroke();c.rotate(Math.PI/2)
@@ -153,7 +153,7 @@ export function finishes(materials){
       }
       c.restore()
     }
-    c.fillStyle='#dab989'
+    c.fillStyle='#dcc499'
     for(let x of [0,n]){c.fillRect(x-52,0,104,n);c.strokeRect(x-52,0,104,n)}
     c.fillRect(0,458,n,108);c.strokeRect(0,458,n,108)
     c.strokeStyle='#6c615e99';c.lineWidth=1.4

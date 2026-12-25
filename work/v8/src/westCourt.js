@@ -43,7 +43,6 @@ export function westCourt(w,marker) {
   }
   for(let i=0;i<6;i++) b(-67.09+1.125*i,4.54,33.3,.142,.175,9.1,iron)
   for(let i=-2;i<=2;i++) b(-64.26,4.55,33.3+i*1.511,5.74,.141,.11,iron)
-  b(-64.27,4.674,33.3,5.81,.062,9.08,'#a5bfc1',0,'glass')
   for(let i=0;i<7;i++)b(-67.18-i*1.114,4.57+.317*i,33.3,.146,.197,9.09,iron)
   w.tilt(-70.7,5.615,33.3,7.31,.09,9,'#bcd3ce',0,-.28,'glass')
   b(-93.4,6.557,33.51,39.02,.386,11.21,iron,0,'brushed')
@@ -91,35 +90,11 @@ export function westCourt(w,marker) {
   eastLawn()
   function eastLawn(){
     w.group('图书馆 · 题名石与知无涯')
-    w.at(-74.25,27.33,H-.48,()=>w.elevate(2.11,marker))
-    w.wall(-74.48,1.33,14.7,1.04,2.64,25.6,'#a6a292',0,'granite')
+    w.at(-72.52,27.33,H-.48,()=>w.elevate(2.11,marker))
+    w.wall(-74.48,1.214,14.74,1.04,2.456,25.32,'#a6a292',0,'granite')
     w.wall(-74.48,1.05,27.77,1.15,2.19,1.99,'#a6a292',0,'granite')
-    w.tilt(-70.3,1.251,14.54,7.916,.152,25.1,'#7f9b4b',0,-.318,'grass')
-    w.hit(-70.22,1.23,14.92,7.665,2.82,26.6)
-    for(let i=0;i<19;i++){
-      const y=(19-i)*.126
-      b(-73.76+i*.394,y*.5,14.54,.396,y,25.11,'#768c47',0,'grass')
-    }
-    b(-64.13,.022,14.44,5.68,.05,26.91,'#8ba654',0,'grass')
-    for(let i=0;i<61;i++){
-      const z=2.29+.391*i
-      w.bush(-74.38,2.77,z,.721,.38+.15*w.rand(),.57,i%2?'#62833a':'#46632f')
-      if(i%3===0)w.bush(-73.78,2.752,z,.157,.111,.155,'#e18da5')
-      w.bush(-61.09,.264,z,.49,.403,.578,i%3?'#9a424a':'#b04848')
-    }
-    // Trimmed letter beds follow the fall of the lawn.
-    const c=document.createElement('canvas');c.width=c.height=48
-    const ctx=c.getContext('2d');ctx.font='bold 44px KaiTi';ctx.textAlign='center'
-    for(let j=0;j<4;j++){
-      ctx.clearRect(0,0,48,48);ctx.fillText('立志成才'[j],24,39)
-      const data=ctx.getImageData(0,0,48,48).data
-      for(let iy=0;iy<48;iy++)for(let ix=0;ix<48;ix++)if(data[(iy*48+ix)*4+3]>116){
-        const x=(iy-24)*.104
-        w.bush(-70.72+x,1.49-x*.329,23.4-j*5.48-(ix-24)*.105,.116,.115,.113,iy%3?'#604731':'#6f4830')
-      }
-    }
     for(let i=0;i<4;i++){
-      const z=4.05+5.34*i
+      const z=5.85+5.34*i
       w.wall(-62.09,.49,z,.631,.151,2.28,'#c6c0b3',0,'granite')
       for(const s of [-1,1])stone(-62.09,.219,z+.786*s,.49,.43,.259,slate)
     }

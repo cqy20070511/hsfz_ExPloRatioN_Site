@@ -1,4 +1,6 @@
 import * as T from 'three'
+import {dezhengRoof,dezhengBlossoms} from './dezhengRoof.js'
+import {jujingPond} from './jujingPond.js'
 import {coffee,jujingRoom} from './jujingRooms.js'
 import {meetingRoom} from './dezhengRooms.js'
 import {portal} from './westLibrary.js'
@@ -16,8 +18,9 @@ export function dezheng(w){
   const pane=(x,y,z,u,h,d,c=blue)=>b(x,y,z,u,h,d,c,0,'glass')
   const lamp=(x,y,z,u,d)=>b(x,y,z,u,.038,d,'#fff4cd',0,'light')
   const level=i=>2.16+3.8*i
-  function slab(pts,h,y,col,mat='plain'){
+  function slab(pts,h,y,col,mat='plain',pond=false){
     const shape=new T.Shape(pts.map(([x,z])=>new T.Vector2(x,-z)))
+    if(pond)shape.holes.push(new T.Path([[-98.4,46.75],[-89.6,46.75],[-89.6,53.25],[-98.4,53.25]].map(([x,z])=>new T.Vector2(x,-z))))
     const g=new T.ExtrudeGeometry(shape,{depth:h,bevelEnabled:false})
     g.rotateX(-H)
     w.add(g,0,y,0,1,1,1,col,0,mat)
@@ -43,9 +46,9 @@ export function dezheng(w){
   }
   function gardens(){
     w.group('聚菁园 · 内院')
-    slab([[-113,39],[-84,39],[-84,57],[-89,62],[-104,62],[-104,49],[-113,49]],2.154,.001,'#beb59e','stone')
+    slab([[-113,39],[-84,39],[-84,57],[-89,62],[-104,62],[-104,49],[-113,49]],2.154,.001,'#beb59e','stone',true)
     w.elevate(2.16,()=>{
-      slab([[-113,39],[-84,39],[-84,57],[-89,62],[-104,62],[-104,49],[-113,49]],.066,-.004,'#c6bfb5','stone')
+      slab([[-113,39],[-84,39],[-84,57],[-89,62],[-104,62],[-104,49],[-113,49]],.066,-.004,'#c6bfb5','stone',true)
       wall(-112.84,.547,44,.27,1.06,10.11,granite,0,'granite')
       for(let i=0;i<5;i++)tree(w,-116.15,29.38+i*4.45,3.35,i===3,false)
       hedge(-111.91,44,.87,8.42,12)
@@ -62,39 +65,7 @@ export function dezheng(w){
         hedge(x,39.89,5.66,.884,10)
         w.cyl(x,.74,40.3,.539,.422,1.367,'#a57d5e',16,'granite')
       }
-      for(const x of [-99,-89])for(const z of [45.38,54.76]){
-        stone(x,.116,z,6.83,.12,6.69,'#8c887c')
-        b(x,.19,z,6.61,.088,6.48,'#779748',0,'grass')
-        const cx=x+(x< -94?-1.37:1.34),cz=z+(z<50?-1.28:1.26)
-        tree(w,cx,cz,3.2,z<50&&x< -94,true)
-        w.cyl(cx,.283,cz,1.19,1.301,.24,'#7a7151',18,'granite')
-        for(let j=0;j<19;j++){
-          const a=2*pi*j/19
-          w.bush(cx+.994*Math.cos(a),.466,cz+.994*Math.sin(a),.415,.462,.358,j%3?'#597238':'#73963f')
-        }
-        for(let j=-4;j<=4;j++){
-          const dx=x+j*.673,dz=z+(z>50?2.73:-2.73)
-          w.bush(dx,.436,dz,.574,.415,.512,j%2?'#8c4450':'#762f36')
-        }
-        // Stone benches along either side of the entrance path
-        const px=x+(x> -94?-2.94:2.94)
-        wall(px,.549,z,.664,.106,2.65,'#d6caba',0,'granite')
-        for(const dz of [-.85,0,.85])w.seat(px,.602,z+dz,x> -94?-pi/2:pi/2,'长椅')
-        for(const s of sides)stone(px,.326,z+s*.932,.553,.421,.25,'#88877d')
-        for(const s of sides)stone(x+s*3.324,.193,z,.144,.158,6.75,'#ccc7b9')
-      }
-      for(const s of sides){
-        b(-94+s*1.36,.069,50,.132,.012,21.88,'#847f70',0,'granite')
-        b(-94,.07,50+s*1.16,18.76,.011,.124,'#847f70',0,'granite')
-      }
-      for(const [r,y,c] of [[2.09,.081,'#827971'],[1.994,.087,'#e8d5b6'],[1.693,.092,'#afa48e'],[1.639,.097,'#d5d0c4']])
-        w.cyl(-94,y,50,r,r,.016,c,56,'granite')
-      for(let j=0;j<12;j++)w.at(-94,50,j*pi/6,()=>b(0,.108,1.13,.088,.014,.847,'#a07d5d'))
-      for(const x of [-101.4,-86.6])for(const z of [41.66,58.78]){
-        w.cyl(x,1.286,z,.041,.072,2.49,ink)
-        w.cyl(x,2.604,z,.216,.166,.37,'#fff5ce',8,'light')
-        w.cyl(x,2.84,z,.066,.281,.12,ink,8)
-      }
+      jujingPond(w)
     })
   }
   // Each window band is built between tiled piers. Some first-floor and
@@ -289,6 +260,7 @@ export function dezheng(w){
   function front(){
     w.group('德政楼 · 弧形正门')
     w.at(-82.5,68.5,pi/4,()=>{
+      dezhengBlossoms(w)
       for(let j=0;j<15;j++){
         const u=8.7-.36*j,h=.056+.144*(j+1)
         stone(0,h/2,u-.19,11.49,h,.388,'#b3b1ae')
@@ -348,20 +320,20 @@ export function dezheng(w){
         wall(0,14.746,0,24.102,14.28,.47,snow,0,'mosaic')
         tile(0,7.193,0,15.59,1.566,.546)
         for(let y of [9.4,13.2,17,20.8]){
-          pane(0,y,.304,14.051,3.821,.126,'#336285')
-          for(let j=-4;j<=4;j++)b(j*1.713,y,.419,.084,3.83,.082,sash)
+
+
           for(const t of [-1,1]){
             pane(t*9.76,y,.302,3.66,2.114,.121,'#445868')
             b(t*9.76,y,.408,.122,2.198,.063,sash)
           }
-          b(0,y+.721,.418,14.1,.093,.128,sash)
-          b(0,y-1.901,.403,14.1,.092,.124,sash)
+
         }
         for(const s of sides) {
           tile(s*7.401,14.593,.416,1.419,15.681,.741)
           b(s*7.386,14.53,.811,.626,14.714,.075,ochre)
         }
         tile(0,22.61,.256,24.127,1.33,.929)
+        dezhengRoof(w)
       })
     })
   }

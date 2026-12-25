@@ -29,6 +29,7 @@ export class World {
       this.materials[name]=name==='light'?new T.MeshBasicMaterial(opts):name==='leaf'?
         new T.MeshLambertMaterial({...opts,side:T.DoubleSide}):new T.MeshStandardMaterial({...opts,roughness:.135})
     }
+    this.materials.washMirror=new T.MeshStandardMaterial({name:'washMirror',vertexColors:true,metalness:.88,roughness:.045})
     this.scales=finishes(this.materials);this.group('场地')
     this.labels=new Map();this.newAtlas()
   }
@@ -136,7 +137,7 @@ export class World {
   tilt(x,y,z,w,h,d,col,rx=0,rz=0,mat='plain'){
     this.add(unit,x,y,z,w,h,d,col,0,mat,new T.Quaternion().setFromEuler(new T.Euler(rx,0,rz)))
   }
-  sign(str,x,y,z,w,h,fg='#ffffff',bg='transparent',a=0){
+  sign(str,x,y,z,w,h,fg='#ffffff',bg='transparent',a=0,flat=false){
     const key=[str,w/h,fg,bg].join('/');let uv=this.labels.get(key)
     if(!uv){
       let W=Math.min(2044,Math.ceil(88*w/h)),H=88
@@ -151,7 +152,7 @@ export class World {
       c.fillText(str,X+W/2,Y+H*.53,W*.95)
       uv={x:X/2048,y:1-(Y+H)/2048,w:W/2048,h:H/2048,mat:'label'+this.page};this.labels.set(key,uv)
     }
-    this.add(plane,x,y,z,w,h,1,'#ffffff',a,uv.mat,null,uv)
+    this.add(plane,x,y,z,w,h,1,'#ffffff',a,uv.mat,flat?new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),-PI/2):null,uv)
   }
   finish(){
     for(const [name,mats] of Object.entries(this.parts)){
@@ -164,7 +165,7 @@ export class World {
         if(b.u.length)geo.setAttribute('uv',new T.Float32BufferAttribute(b.u,2))
         geo.setIndex(b.i)
         const o=new T.Mesh(geo,this.materials[mat]);o.name=name+' · '+mat
-        o.castShadow=!mat.startsWith('label')&&!['light','water','grass','terrazzo','runner','micro'].includes(mat)&&name!=='天际线'
+        o.castShadow=!mat.startsWith('label')&&!mat.startsWith('读卡器')&&!['light','water','grass','terrazzo','runner','micro','丝印采光顶','东廊天窗','自华园屏幕','玻璃翼','西侧线性排水','雨水井'].includes(mat)&&name!=='天际线'
         o.receiveShadow=name!=='天际线';g.add(o);delete mats[mat]
       }
     }

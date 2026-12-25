@@ -1,3 +1,5 @@
+import {jindeHeight} from './plan.js'
+const jade='#17473e',nickel='#bfc8c5'
 import * as T from 'three'
 
 // The origin is the centre of 进德楼. +Z faces the school gate.
@@ -68,7 +70,7 @@ export function vestibule(w){
 function paving(w){
   // Marble slabs in the central hall run right up to the porch.
   w.box(0,.044,1.799,13.581,.058,16.909,'#ede3d2',0,'runner')
-  w.box(0,.043,-4.926,64.22,.052,3.329,'#e9dfcf',0,'runner')
+  w.box(0,.038,-4.926,64.22,.049,3.329,'#e9dfcf',0,'runner')
   for(let i=-5;i<=5;i++)w.box(i*1.177,.074,1.799,.009,.003,16.895,'#ad9b85')
   for(let i=-5;i<=8;i++)w.box(0,.074,i*1.18,13.53,.003,.009,'#ad9b85')
   for(let s of [-1,1]){
@@ -76,9 +78,6 @@ function paving(w){
       const inner=x>6
       w.box(s*x,.078,inner?1.543:3.392,width,.005,inner?9.645:13.295,color,0,'granite')
     }
-    for(let k=0;k<22;k++)w.box(s*(6.856+k*1.16),.071,-4.916,.011,.004,3.258,'#a99d88')
-    for(let i=0;i<=2;i++)w.box(s*19.39,.071,-6.131+i*1.177,25.21,.004,.011,'#a99d88')
-    for(let z of [-6.149,-3.698])w.box(s*19.39,.073,z,25.201,.006,.079,bronze,0,'granite')
   }
   for(let z of [-6.503,6.48,10.096])w.box(0,.081,z,13.404,.008,.133,bronze,0,'granite')
 }
@@ -215,44 +214,97 @@ function endWindows(w){
   for(let k of [-1,1])w.at(2.437*k,0,0,()=>band(w,4.318,4))
 }
 
+// 2025 exam-route film: the cloister is open along the garden. Narrow
+// mosaic piers sit against the windows; only the soffit crosses the steps.
 function wing(w,s){
-  // The continuous path at Z = -5.40 leads into both lift lobbies.
-  // Its north side has three fully open bays separated by glazed bays.
-  const step=5.032
-  w.box(19.39*s,3.731,-4.961,25.21,.176,3.468,cream,0,'ceramic')
-  w.box(19.39*s,3.494,-6.506,25.21,.469,.333,limestone,0,'granite')
-  w.box(19.39*s,3.277,-6.682,25.21,.053,.054,bronze)
-  w.box(19.39*s,.187,-3.389,25.25,.216,.133,bronze,0,'granite')
-  w.box(19.39*s,3.423,-3.435,25.183,.338,.279,cream)
-  w.box(19.39*s,3.244,-3.539,25.183,.028,.087,bronze)
-  // Set each column back from the garden path and clear of the centreline.
+  const step=5.032,front=-3.335
+  w.box(19.39*s,3.738,-4.99,25.21,.176,3.518,cream,0,'ceramic')
+  w.box(19.39*s,3.554,-6.641,25.21,.524,.261,'#f6f5ed',0,'ceramic')
+  w.box(19.39*s,3.306,-6.782,25.21,.054,.037,'#c3b9a7')
+  w.box(19.39*s,3.435,-3.484,25.183,.36,.281,'#fffcf1')
+  w.box(19.39*s,1.66,-3.357,25.15,3.251,.099,'#e7efea',0,'mosaic')
+  w.box(19.39*s,.174,-3.426,25.25,.222,.087,'#9a988b',0,'granite')
   for(let i=0;i<=5;i++){
     const x=s*(6.81+step*i)
-    w.wall(x,1.878,-6.386,.355,3.739,.418,cream,0,'ceramic')
-    w.box(x,.529,-6.386,.413,.946,.456,'#ad8f6e',0,'granite')
-    w.box(x,.141,-6.386,.432,.161,.483,bronze,0,'granite')
-    w.box(x,3.483,-4.868,.338,.37,3.211,cream)
-    w.box(x,1.823,-3.391,.379,3.487,.274,cream,0,'ceramic')
-    w.box(x,.183,-3.424,.398,.221,.275,'#674f42',0,'granite')
-  }
-  for(let i=0;i<5;i++){
-    const x=s*(6.81+step*(i+.5))
-    w.at(x,-3.335,pi,()=>band(w,4.273,4,1.908,1.978))
-    if(i%2){
-      const span=step-.306
-      w.wall(x,.468,-6.447,span,.881,.184,'#eae0ce',0,'ceramic')
-      w.box(x,.944,-6.432,span,.087,.293,'#986f5b',0,'granite')
-      w.hit(x,2.093,-6.447,span,2.373,.104)
-      w.add(pane,x,2.117,-6.447,span,2.269,1,'#8cbcc6',0,'jindeGlass')
-      for(let k=-2;k<=2;k++)w.box(x+k*span/4,2.109,-6.447,.042,2.298,.115,dark,0,'metal')
-      for(let y of [1,2.677,3.241])w.box(x,y,-6.447,span,.056,.144,dark,0,'metal')
-    }else{
-      w.box(x,.07,-6.485,step-.379,.019,.33,'#907564',0,'granite')
-      w.box(x,.051,-7.016,step-.384,.036,.775,'#d9c4a5',0,'stone')
+    w.wall(x,1.906,-3.581,.483,3.713,.507,'#e4d2b3',0,'reeds')
+    w.box(x,.219,-3.581,.491,.315,.515,'#b8ad98',0,'granite')
+    w.box(x,3.48,-4.983,.198,.325,3.034,'#fbfaf2')
+    if(i===0){
+      w.box(x,.556,-3.861,.425,.184,.06,jade)
+      w.sign(s>0?'出口  →':'←  出口',x,.557,-3.896,.386,.139,white,jade,pi)
     }
-    for(let t of [-1,1]){
-      w.box(x+t*1.132,3.558,-4.865,1.604,.127,.289,alloy)
-      for(let u of [-1,1])w.box(x+t*1.132,3.482,-4.865+u*.059,1.457,.037,.061,white,0,'light')
+    if(i===5)continue
+    const centre=s*(6.81+step*(i+.5))
+    // Looking at either wing, the first bay starts at the main hall.
+    w.at(centre,front-.069,pi,()=>{
+      const door=i===0||i===2||i===4
+      if(door){
+        const px=s*1.562
+        bandOffset(-s*.587,3.041,3)
+        const title=i===0?(s<0?'更衣室':'休息室'):''
+        leaf(w,px,title)
+      }else bandOffset(0,4.399,4)
+      function bandOffset(cx,width,count){
+        w.at(cx,0,0,()=>band(w,width,count,2.224,2.081))
+      }
+      if(i<4&&!(s<0&&i===2)){
+        const span=door?2.928:4.30
+        w.at(door?-s*.583:0,.181,0,()=>lockers(w,span,door?6:8))
+      }
+    })
+    w.box(centre,3.616,-4.999,4.931,.081,2.862,'#847b69')
+    for(let t=-16;t<=16;t++)
+      w.box(centre+t*.148,3.507,-5.064,.091,.177,2.807,'#dfd0a8')
+    w.box(centre,3.449,-5.01,.248,.064,2.927,'#fbfbf0')
+    for(const q of [-1,1]){
+      w.cyl(centre+q*.887,3.409,-4.934,.088,.094,.054,alloy,14,'brushed')
+      w.cyl(centre+q*.887,3.377,-4.934,.072,.073,.014,'#fff8dc',14,'light')
     }
   }
+  wingFloor(w,s)
+}
+function leaf(w,x,name){
+  w.at(x,0,0,()=>{
+    w.box(0,1.686,.117,1.113,3.263,.224,'#764129',0,'oak')
+    w.box(0,1.342,.233,.991,2.287,.037,'#a56139',0,'wood')
+    w.box(0,2.902,.238,.995,.778,.05,'#9d5430',0,'wood')
+    w.box(.369,1.102,.269,.072,.26,.037,'#b2b3a4',0,'brushed')
+    w.box(.286,1.164,.327,.171,.027,.035,nickel,0,'metal')
+    w.box(.367,1.154,.299,.035,.047,.072,nickel,0,'metal')
+    if(name){
+      w.box(0,2.289,.272,.663,.211,.032,'#f0ebd6')
+      w.box(0,2.187,.29,.665,.023,.016,'#258068')
+      w.sign(name,0,2.293,.293,.56,.155,'#245445','#f0ebd6')
+    }
+  })
+}
+function lockers(w,span,count){
+  // Banks of short, paired blue doors under the dark window transoms.
+  const y=.569,pitch=span/count
+  w.box(0,.145,.219,span-.048,.165,.418,'#7b8987',0,'brushed')
+  w.wall(0,y,.219,span,.736,.456,'#6d8286')
+  w.box(0,.952,.219,span+.047,.054,.501,'#d2d7cb',0,'brushed')
+  for(let j=0;j<count;j++)for(let i of [-1,1]){
+    const x=(j-(count-1)/2)*pitch,k=x+pitch*.364,yc=y+.18*i
+    w.box(x,yc,.461,pitch-.018,.34,.039,j%3?'#76bae2':'#85c4e9',0,'metal')
+    w.box(k,yc,.489,.048,.105,.017,'#38474b')
+    w.box(k,yc+.027,.501,.026,.027,.008,nickel,0,'metal')
+    w.box(x-pitch*.345,yc+.105,.482,.061,.028,.006,'#eaeae3')
+  }
+}
+// Two shallow stone treads. The ends taper flush at the hall and lift.
+function wingFloor(w,s){
+  for(const [a,b] of [[6.78,8.78],[8.78,23.76],[23.76,25.76]]){
+    const dx=b-a,at=(x,z)=>jindeHeight(x,z+44)
+    for(const [z,d,tint,mat] of [[-4.784,2.796,'#c1dcd7','runner'],[-6.348,.332,'#e9e6cf','granite'],[-6.684,.34,'#ddd6c3','granite']]){
+      const A=at(a,z),B=at(b,z)
+      if(Math.max(A,B)>.07){
+        const r=-Math.atan2((A-B)*s,dx)
+        const h=(A+B)/2-.064*Math.cos(r)
+        w.tilt((a+b)*s/2+.064*Math.sin(r),h,z,Math.hypot(dx,A-B),.128,d,tint,0,r,mat)
+        if(mat==='granite')w.tilt((a+b)*s/2,(A+B)/2+.001,z-d/2+.041,Math.hypot(dx,A-B),.005,.029,'#857c68',0,r)
+      }
+    }
+  }
+  w.box(28.899*s,.063,-4.817,6.27,.023,2.95,'#c1dcd7',0,'runner')
 }

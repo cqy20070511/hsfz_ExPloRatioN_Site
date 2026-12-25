@@ -67,7 +67,7 @@ function obstructed(d,p,goal){
 }
 export function schoolDoorSystem(w,model,p,renderer,actors=[]){
   const leaves=new Map(model.children.map(g=>[g.name,g]))
-  const walkers=actors.filter(a=>a.act==='walk')
+
   const doors=w.schoolDoors
   for(const d of doors)d.phase=d.goal=1
   function nearby(){
@@ -85,10 +85,10 @@ export function schoolDoorSystem(w,model,p,renderer,actors=[]){
     return true
   }
   function walkerNear(d){
-    for(const a of walkers){
+    for(const a of actors){
+      if(a.hidden||a.to<0)continue
       if(Math.abs(a.y-d.y)>1.9||Math.abs(a.x-d.x)>1.93||Math.abs(a.z-d.z)>1.93)continue
-      const side=a.side||0,face=a.face||0
-      if((a.x-d.x-side*Math.cos(face))**2+(a.z-d.z+side*Math.sin(face))**2<1.65**2)return true
+      if((a.px-d.x)**2+(a.pz-d.z)**2<1.65**2)return true
     }
     return false
   }

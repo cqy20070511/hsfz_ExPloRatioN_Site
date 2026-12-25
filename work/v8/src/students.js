@@ -9,12 +9,12 @@ export const uniforms=['夏季短袖短裤','夏季短袖长裤','秋季长袖',
 export const joints=22
 export function student(model,detail=true){
  const female=model>=6,k=model%6,short=k===0,jacket=k===3||k===4,coat=k===4,formal=k===5
- const white=0xf3f4f1,blue=0x1452b2,deep=0x1b397c,green=0x137958,navy=0x202945,ink=0x202331
- const coatCol=coat?0x154895:blue,shirt=jacket?coatCol:white,pants=formal?navy:0x1c469b
+ const white=0xf9f9f4,blue=0x224c92,deep=0x203b71,green=0x097848,navy=0x202945,ink=0x202331
+ const coatCol=coat?0x20366a:blue,shirt=jacket?coatCol:white,pants=formal?navy:coat?0x1b336a:0x224991
  const skin=[0xe6ac88,0xf1c3a6,0xdca487,0xe9b496,0xd29a7d,0xeaba9b][(model+(female?2:0))%6]
  const hair=[0x22232d,0x302722,0x20212a,0x382b2a,0x21232c,0x292431][(k+female)%6]
  const p=[],ix=[],joint=[],col=[],surface=[],hairFlow=[],normalOverride=[],pattern=[]
- const kinds={plain:0,skin:1,lip:2,eye:3,iris:4,hair:5,frame:6,cloth:7,rib:8,shoe:9,print:10,nylon:11,ponytail:12}
+ const kinds={plain:0,skin:1,lip:2,eye:3,iris:4,hair:5,frame:6,cloth:7,rib:8,shoe:9,print:10,nylon:11,ponytail:12,transfer:13,check:14}
  let kind=0
  function material(type){if(!(type in kinds))throw Error(type);kind=kinds[type]}
  function point(j,c,x,y,z){
@@ -75,8 +75,18 @@ export function student(model,detail=true){
  line(14,ink,[0,0,0],[.029,.126,-.049],.006)
  for(const s of [-1,1])line(15,0x714126,[s*.009,-.033,.139],[s*.014,.025,-.089],.004)
  oval(15,0xf2d28a,0,-.033,.14,.021,.019,.021,5)
- box(16,0xbfcaca,0,0,0,.353,.024,.219)
- for(let i=-1;i<=1;i++)oval(16,[0x419149,0xfff6de,0xdb6d26][i+1],i*.107,.027,0,.055,.048,.071)
+ // Pressed trays on the animated diners keep the same origin and bite height.
+ box(16,0x828d91,0,-.005,0,.359,.014,.239)
+ box(16,0xc9d1d3,0,.009,0,.367,.014,.245)
+ for(const [x,z,w,d,c] of [[-.084,-.046,.155,.129,0xfff5d6],[.084,-.046,.145,.129,0x62943f],
+   [-.113,.069,.098,.081,0xb9642e],[0,.069,.098,.081,k%2?0xe6a346:0xb8472a],[.113,.069,.098,.081,0xe5c392]]){
+   box(16,0x657175,x,.017,z,w,.006,d)
+   oval(16,c,x,.031,z,.445*w,.023,.45*d,6)
+   if(detail)for(let i=0;i<3;i++){
+     const color=x<0&&z<0?white:i?c:z<0?0xaec65e:0x638639
+     oval(16,color,x+.184*w*cos(i*2.3+k),.047,z+.15*d*sin(i*2.3+k),.016,.014,.014,4)
+   }
+ }
  loft(17,0xec7423,[-.99,-.88,-.54,0,.54,.88,.99].map(q=>[.121*q,.121*sqrt(1-q*q)]),12)
  for(let k=0;k<2;k++)for(let i=0;i<18;i++){
   const pt=(t,s)=>k?[.122*cos(t*PI/9),.122*sin(t*PI/9),s*.003]:[.122*cos(t*PI/9),s*.003,.122*sin(t*PI/9)]

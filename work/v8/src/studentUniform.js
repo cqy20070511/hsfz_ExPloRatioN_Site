@@ -9,6 +9,49 @@ export function buildUniform(c){
  const f=(female?.942:1)*[1,.973,1.04,.995,.99,.987][k],v=(coat?1.14:jacket?1.055:1)
  const width=v*f,D=(female?.097:.104)*v*sqrt(f)
  const {pattern}=c
+ // Split only the seam vertices. This keeps panel edges sharp without
+ // floating strips or a second skin at the elbows, hips and knees.
+ function panels(first,start,bone,n,cloth,select){
+   const copy=new Map()
+   for(let j=first;j<ix.length;j+=3){
+     const a=ix[j],b=ix[j+1],d=ix[j+2]
+     const f=(a-start)%n,g=(b-start)%n,h=(d-start)%n
+     const angle=tau*(max(f,g,h)-min(f,g,h)>1?0:max(f,g,h))/n
+     const row=Math.floor((Math.min(a,b,d)-start)/n)
+     const color=select(row,cos(angle),sin(angle),(p[3*a+1]+p[3*b+1]+p[3*d+1])/3)
+     if(!color)continue
+     for(let q=j;q<j+3;q++){
+       const old=ix[q],key=color*100000+old
+       if(!copy.has(key)){
+         const k=3*old
+         copy.set(key,joint.length)
+         pattern[joint.length]=pattern[old]
+         point(bone,tint(color,min(1,col[k+2]/(cloth&255))),p[k],p[k+1],p[k+2])
+       }
+       ix[q]=copy.get(key)
+     }
+   }
+ }
+ // The grid follows both the curvature and the bone weights of the fabric.
+ // Coordinates are in the shared 1536 by 768 ink sheet.
+ function transfer(bone,X,Y,W,D,sample,cols,rows){
+   material('transfer')
+   for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){
+     const u=i/cols,v=j/rows,k=joint.length
+     pattern[k]=[(X+W*u)/1536,1-(Y+D*v)/768,0,0]
+     point(bone,0xffffff,...sample(u,v))
+     if(i&&j)ix.push(k-cols-2,k-1,k-cols-1,k-cols-1,k-1,k)
+   }
+ }
+ function facing(x0,x1,y0,y1,color,strength=1){
+   const n=H?16:11,m=H?10:7
+   for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){
+     const x=x0+(x1-x0)*i/n,y=y0+(y1-y0)*j/m,k=joint.length
+     const fade=j/m
+     point(1,typeof color==='number'?color:color(fade),...at(x,y,.0032*strength))
+     if(i&&j)ix.push(k-n-2,k-n-1,k-1,k-1,k-n-1,k)
+   }
+ }
  function stroke(b,color,points,r=.0013,n=5){
    for(let i=1;i<points.length;i++)line(b,color,points[i-1],points[i],r,r,n)
  }
@@ -44,7 +87,8 @@ export function buildUniform(c){
  material(jacket?'nylon':'cloth')
  loft(0,pants,[[-.115,.046,.032],[-.097,.096,.05],[-.074,.128,.067],[-.059,.135,.078],[-.039,.154,.085],[.009,.145,.083],[.04,.132,.075]],H?24:12,.87)
  const rings=[[-.064,.181,1.13],[-.057,.18,1.15],[-.027,.179,1.124],[.005,.179,1.116],[.038,.176,1.056],[.051,.177,1.02],[.068,.166,.986],[.082,.17,.99],[.098,.165,.969],[.113,.167,1],[.128,.159,.954],[.16,.157,.956],[.204,.157,.966],[.244,.167,1.02],[.278,.171,1.063],[.313,.175,1.075],[.355,.174,1.025],[.38,.175,.992],[.406,.184,.936],[.426,.184,.884],[.443,.162,.793],[.463,.126,.693],[.478,.078,.612],[.484,.054,.528]]
- const torso=joint.length,bodyFabric=fabric(.91+model,.031,0)
+ if(formal)material('check')
+ const torsoFirst=ix.length,torso=joint.length,bodyFabric=fabric(.91+model,.031,0)
  const rows=rings.filter((r,i)=>H||i%2===0||i>=17)
  loft(1,shirt,rows.map(([y,w,d])=>{
    const under=sat((.12-y)*13)
@@ -77,12 +121,28 @@ export function buildUniform(c){
      prev=[Y,Z]
    }
  }
+ if(jacket){
+   panels(torsoFirst,torso,1,count,shirt,(j,x,z,y)=>{
+     if(y>.296||y<-.027||abs(x)<.80)return
+     const reach=coat?.49:.37
+     if(abs(z)<reach)return green
+     if(!coat&&z<0&&z>-.60)return white
+   })
+   if(!coat)for(const s of [-1,1]){
+     const end=.16*width
+     facing(s>0?.006:-end,s>0?end:-.006,.245,.324,0xf6f6ec,H?1.33:2.16)
+   }
+ }else if(!formal){
+   // The asymmetric mint and grey yoke panels end level with the placket.
+   facing(-.127*f,-.073*f,.294,.452,t=>tint(white,1-.49*t,.99-.235*t,1-.305*t))
+   facing(-.154*f,-.134*f,.297,.442,t=>tint(white,.92-.34*t,.94-.30*t,.96-.31*t))
+ }
  material('skin')
  loft(1,tint(skin,.965,.934,.883),[[.422,.076,.058],[.456,.068,.055],[.485,.053,.05,0,.001],[.514,.046,.048,0,.004],[.551,.046,.049,0,.007],[.582,.044,.047,0,.01]],H?24:12,.984,null,(v,a,i,c)=>tint(c,.895+.058*cos(2*a)-.145*curve(v.y-.531,.023)+.032*sin(6*a+v.y*23)))
  material('rib')
- const trim=jacket?0x124690:formal?0xe2e6e9:0x197652
+ const trim=jacket?deep:formal?0xdedfdc:0x203b69
  // Turned collar with a real V opening and rolled seam.
- const edge=jacket?0x184e9d:white
+ const edge=jacket?shirt:white
  const segments=H?32:14
  const first=joint.length
  for(let i=0;i<=segments;i++){
@@ -97,10 +157,20 @@ export function buildUniform(c){
     ix.push(m-4,m,m-3,m-3,m,m+1)
   }
  }
- const collarFront=jacket?.397:.395
+ if(!jacket&&!formal){
+   for(const [h,color] of [[.004,deep],[.011,green]]){
+     const pts=[]
+     for(let j=0;j<=segments;j++){
+       const a=1.20+(tau-2.40)*j/segments
+       pts.push([(.084-h*.33)*sin(a),.449+h,(.079-h*.33)*cos(a)])
+     }
+     stroke(1,color,pts,.00195,4)
+   }
+ }
+ const collarFront=jacket?.418:.395
  for(const s of [-1,1]){
-   const pts=[[.004*s,.43,.102],[s*.052,collarFront,.102],[s*.093,.44,.074],[s*.066,.467,.037],[s*.041,.484,.05],[s*.014,.464,.078]]
-   const piv=[s*.047,.439,.09]
+   const pts=[[.004*s,.43,.115],[s*.052,collarFront,.115],[s*.093,.44,.084],[s*.066,.467,.053],[s*.041,.484,.056],[s*.014,.464,.087]]
+   const piv=[s*.047,.439,.102]
    const a=joint.length
    point(1,edge,...piv)
    for(const pt of pts)point(1,edge,...pt)
@@ -109,8 +179,9 @@ export function buildUniform(c){
     if(s===1)ix.push(a,m,b);else ix.push(a,b,m)
    }
    stroke(1,trim,[pts[0],pts[1],pts[2],pts[3]],jacket?.00185:.0024,H?6:4)
+   if(!formal&&!jacket)stroke(1,green,[[s*.011,.435,.118],[s*.051,collarFront+.007,.119],[s*.085,.442,.091]],.0017,H?6:4)
    if(H){
-     stroke(1,tint(white,.89),[[s*.012,.433,.104],[s*.051,collarFront+.005,.105],[s*.086,.443,.077]],.00072)
+     stroke(1,jacket?tint(shirt,1.2):tint(white,.89),[[s*.012,.433,.117],[s*.051,collarFront+.005,.118],[s*.086,.443,.09]],.00072)
 
    }
  }
@@ -127,20 +198,9 @@ export function buildUniform(c){
    box(1,0x405265,zip[0],zip[1]-.005,zip[2]+.003,.005,.009,.002)
    material('cloth')
    for(const s of [-1,1])stroke(1,tint(shirt,.69),[0,1,2,3,4,5].map(i=>at((.082+i*.012)*s,.04+i*.017,.003)),.0041)
-   if(coat)for(let i=0;i<3;i++)loft(1,0x163b7a,[[.062+i*.07,.176*width,D+.002],[.065+i*.07,.176*width,D+.002]],16,.934)
-   material('print')
-   if(H){
-    const chars={H:'55755',U:'55557',A:'25755',S:'74217',I:'72227',F:'74644',Z:'71247',O:'75557',N:'57555',G:'74557'}
-    let t=-.132
-    for(const ch of 'HUA SHI FU ZHONG'){
-     if(ch===' '){t+=.01;continue}
-     for(let i=0;i<5;i++)for(let b=0;b<3;b++)if(+chars[ch][i]&(4>>b)){
-       const x=-(t+.0046*b),y=.284-.0052*i-.026*(x/.142)**2,u=x-.00455,l=y-.00515
-       patch(1,white,at(x,y,.004,-1),at(u,y,.004,-1),at(u,l,.004,-1),at(x,l,.004,-1))
-     }
-     t+=.018
-    }
-   }
+
+   const span=.296*width
+   transfer(1,0,0,1536,360,(u,v)=>at((.5-u)*span,.337+(.5-v)*.069,.0044,-1),H?30:15,H?8:5)
  }else{
   const levels=[.308,.339,.381,.403,.432]
   for(let i=1;i<levels.length;i++){
@@ -153,20 +213,13 @@ export function buildUniform(c){
    if(H)oval(1,0xf8faf8,a[0],a[1],a[2]+.001,.004,.004,.0025,7)
   }
  }
- material('print')
- const badgeY=jacket?.315:.322
- const crest=(x,y,d)=>at(-.085+x,badgeY+y,d)
- if(formal){
-   const shape=[[-.022,.025],[0,.03],[.022,.025],[.021,-.007],[.012,-.018],[0,-.025],[-.012,-.018],[-.021,-.007],[-.022,.025]]
-   for(let j=1;j<shape.length;j++)patch(1,navy,crest(0,0,.004),crest(...shape[j-1],.004),crest(...shape[j],.004))
-   stroke(1,0xd5ae58,shape.map(a=>crest(...a,.006)),.0016,4)
- }
- const crestInk=formal?0xecc86e:jacket?0xf1f3fb:green
- for(let i=0;i<3;i++)stroke(1,crestInk,[[-.008-i*.004,.021-i*.006],[-.004-i*.004,.011-i*.006],[.007-i*.003,.004-i*.006]].map(a=>crest(...a,.007)),.00255,5)
- stroke(1,crestInk,[[.008,.01],[.014,.001],[.011,-.008],[.003,-.011],[-.005,-.009]].map(a=>crest(...a,.006)),.00245,5)
- if(H)for(let i=0;i<2;i++)for(const [a,b,d,e] of [[-6,2,5,2],[0,4,0,-4],[-4,-1,4,-1],[-4,3,-4,-4],[4,3,4,-4]]){
-  const x=i*.016-.008
-  line(1,crestInk,crest(x+a*.001,-.018+b*.001,.005),crest(x+d*.001,-.018+e*.001,.005),.00072,.00072,4)
+ // +X is the wearer’s left. The track jacket is printed on the chest band.
+ if(!jacket||coat){
+   const x=(female?.086:.094)*width,y=formal?.316:.305
+   const W=formal?.067:.049,D=formal?.074:.054
+   transfer(1,formal?768:coat?384:0,371,384,384,(u,v)=>at(x+W*(u-.5),y+D*(.5-v),.0042),H?9:5,H?9:4)
+ }else{
+   transfer(1,0,371,384,384,(u,v)=>at(.108*width+.043*(u-.5),.287+.044*(.5-v),H?.0066:.009),7,6)
  }
  if(formal){
   material('nylon')
@@ -174,7 +227,14 @@ export function buildUniform(c){
     for(const s of [-1,1]){
       line(1,navy,[0,.438,.098],[.051*s,.441,.095],.009,.027,10)
       line(1,navy,[0,.429,.098],[.033*s,.36,.107],.012,.009)
-      line(1,0x99a7c7,[.041*s,.419,.119],[.04*s,.46,.117],.0019)
+      for(let i=0;i<3;i++){
+        const x=.022+i*.011,h=.011+i*.004
+        line(1,i===1?0xe0bf72:0xd5e2ee,[(x-.005)*s,.44-h,.111+i*.003],[(x+.005)*s,.44+h,.111+i*.003],.0016)
+      }
+      for(let i=0;i<3;i++){
+        const x=.012+.007*i,y=.411-.017*i
+        line(1,0xd7e2e8,[(x-.009)*s,y-.005,.112+i*.002],[(x+.009)*s,y+.005,.112+i*.002],.0015)
+      }
     }
     oval(1,navy,0,.434,.114,.015,.013,.013)
   }else{
@@ -194,7 +254,8 @@ export function buildUniform(c){
   const cut=rows=>rows.filter((row,index)=>H||index%2===0||index===rows.length-1||[-.144,-.117,-.078,-.054,-.31,-.342].includes(row[0]))
   const tel=cut(lower.concat(upper))
   material(jacket?'nylon':'cloth')
-  const aa=joint.length
+  if(formal)material('check')
+  const armFirst=ix.length,aa=joint.length
   loft(A,shirt,tel.map(([y,r])=>[y,r*loose,1.09*r*loose,-s*(.007+.034*sat((y+.075)*12)**1.63),0]),armN,.976,null,(v,a,i,c)=>{
     v.y-=s*v.x*.46*sat((v.y+.097)*11)
     const h=v.y
@@ -203,35 +264,26 @@ export function buildUniform(c){
     return tint(tone,.983-.057*curve(h+.084,.03))
   })
   if(jacket){
-   // Duplicate boundary vertices so the woven panels have crisp colour breaks.
-   const first=ix.length-(2*(tel.length-1)*armN+2*(armN-2))*3
-   const duplicates=new Map()
-   for(let j=first;j<ix.length;j+=3){
-    const y=(tel[Math.floor((ix[j]-aa)/armN)][0]+tel[Math.floor((ix[j+1]-aa)/armN)][0]+tel[Math.floor((ix[j+2]-aa)/armN)][0])/3
-    if(y<-.165||y>-.054)continue
-    const color=y<-.117?green:white
-    for(let q=j;q<j+3;q++){
-      const old=ix[q],key=color*1e5+old
-      if(!duplicates.has(key)){
-        duplicates.set(key,joint.length)
-        pattern[joint.length]=pattern[old]
-        const b=old*3
-        point(A,tint(color,min(1,col[b+2]/(shirt&255))),p[b],p[b+1],p[b+2])
-      }
-      ix[q]=duplicates.get(key)
-    }
-   }
+   panels(armFirst,aa,A,armN,shirt,(j,x,z,y)=>{
+     if(j>=tel.length-1)return
+     const height=(tel[j][0]+tel[j+1][0])*.5
+     if(coat)return height>=-.078&&height<-.014?white:height>=-.144&&height<-.078?green:0
+     return height>=-.165&&height<-.117?white:height>=-.117&&height<-.078?green:0
+   })
   }
   material('rib')
   if(rolled){
-   const color=formal?0xcfd5db:green
-   loft(A,color,[[-.204,.058*loose,.064*loose],[-.198,.06*loose,.066*loose],[-.193,.061*loose,.067*loose]],armN)
-   loft(A,white,[[-.199,.061*loose,.067*loose],[-.196,.062*loose,.068*loose]],armN)
+   for(const [a,b,color] of [[-.211,-.207,white],[-.207,-.203,deep],[-.203,-.199,white],[-.199,-.195,green],[-.195,-.19,white]]){
+     loft(A,formal?white:color,[[a,.062*loose,.068*loose],[b,.062*loose,.068*loose]],armN)
+   }
    material('skin')
    const section=[[-.566,.022,.028],[-.549,.023,.03],[-.526,.022,.028],[-.491,.024,.031],[-.446,.031,.036],[-.4,.037,.042],[-.362,.038,.041],[-.332,.034,.039],[-.314,.032,.037],[-.301,.031,.035],[-.286,.032,.034],[-.255,.035,.039],[-.213,.039,.043],[-.16,.044,.05]]
    loft(A,skin,cut(section).map(([y,w,d])=>[y,w*arm,d*arm,0,-.003]),armN,1,null,(v,a,i,c)=>tint(c,.951+.032*sin(a)-.068*curve(v.y+.301,.017)-.132*curve(v.y+.19,.026)))
   }else{
-   loft(A,jacket?deep:green,[[-.563,.034,.037],[-.559,.037,.04],[-.535,.04,.043],[-.529,.041,.044]],armN)
+   loft(A,jacket?deep:white,[[-.563,.034,.037],[-.559,.037,.04],[-.535,.04,.043],[-.529,.041,.044]],armN)
+   if(!jacket)for(const [y,tone] of [[-.555,deep],[-.547,green]]){
+     loft(A,tone,[[y,.04,.044],[y+.004,.04,.044]],armN)
+   }
    material('skin')
    loft(A,skin,[[-.576,.024,.029],[-.546,.025,.03]],armN)
   }
@@ -258,23 +310,39 @@ export function buildUniform(c){
   material('nylon')
   const thigh=[[-.319,.064,.071],[-.265,.066,.073],[-.21,.07,.081],[-.147,.075,.09],[-.093,.08,.089],[-.054,.081,.087],[-.016,.079,.08],[.023,.067,.073],[.051,.055,.065]]
   if(!skirt){
-   const shin=short?[[-.347,.077,.083],[-.338,.078,.082]]:[[-.831,.047,.051],[-.822,.051,.054],[-.798,.048,.052],[-.777,.053,.057],[-.753,.05,.055],[-.736,.055,.06],[-.713,.052,.057],[-.681,.053,.06],[-.638,.058,.066],[-.589,.06,.068],[-.548,.066,.074],[-.52,.061,.069],[-.482,.057,.063],[-.461,.059,.064],[-.436,.058,.066],[-.41,.059,.062],[-.389,.058,.066],[-.356,.063,.067]]
-   const legs=cut(shin.concat(thigh))
-   const start=joint.length
+   const shin=short?[[-.352,.072,.08],[-.344,.072,.08]]:[[-.831,.047,.051],[-.822,.051,.054],[-.798,.048,.052],[-.777,.053,.057],[-.753,.05,.055],[-.736,.055,.06],[-.713,.052,.057],[-.681,.053,.06],[-.638,.058,.066],[-.589,.06,.068],[-.548,.066,.074],[-.52,.061,.069],[-.482,.057,.063],[-.461,.059,.064],[-.436,.058,.066],[-.41,.059,.062],[-.389,.058,.066],[-.356,.063,.067]]
+   const legs=shin.filter((_,i)=>H||i%2===0||i===shin.length-1).concat(thigh)
+   const legFirst=ix.length,start=joint.length
    loft(L,pants,legs.map(([y,w,d])=>{
      const fit=sat((y+.139)/.112)
      return [y,w*leg*(1-.115*fit),d*leg*(1-.173*fit),-s*.007*fit,-.012*curve(y+.579,.108)]
    }),legN,.926,null,pantsF)
    if(!formal){
-    const stripe=joint.length
-    material('print')
-    for(let j=0;j<legs.length && legs[j][0]<-.061;j++){
-     const a=3*(start+j*legN+(s===1?0:Math.floor(legN/2)))
-     const x=p[a]+s*.004,y=p[a+1]
-     const z=-.012*curve(y+.579,.108)
-     for(const d of [-.005,.005])point(L,0xdfe5e8,x,y,z+d)
-     if(j){const row=stripe+j*2;ix.push(row-2,row,row-1,row-1,row,row+1)}
-    }
+     panels(legFirst,start,L,legN,pants,(j,x,z,y)=>{
+       if(j>=legs.length-1||s*x<(short?.76:.88))return
+       y=(legs[j][0]+legs[j+1][0])*.5
+       if(short){
+         if(y>-.14&&y<-.08)return green
+         if(y<=-.14&&y>-.217)return white
+       }else if(jacket&&y<-.142&&y>-.28){
+         return y>-.21?green:white
+       }else if(!jacket&&s*x>.969)return 0x264883
+     })
+     // Embroidered device on the front of the left leg.
+     if(s===1&&H){
+       transfer(L,1152,371,384,384,(u,v)=>{
+         const x=.017+(u-.5)*.035,y=-.268+(.5-v)*.035
+         let j=0
+         while(j+1<legs.length-1&&legs[j+1][0]<y)j++
+         function zAt(row){
+           let k=start+row*legN
+           while(k<start+row*legN+legN/2-2&&p[3*k+3]>x)k++
+           const i=k*3
+           return p[i+2]+(p[i+5]-p[i+2])*sat((x-p[i])/(p[i+3]-p[i]))
+         }
+         return [x,y,zAt(j)+(zAt(j+1)-zAt(j))*(y-legs[j][0])/(legs[j+1][0]-legs[j][0])+.003]
+       },6,5)
+     }
    }
   }
   if(short||skirt){
@@ -307,6 +375,13 @@ export function buildUniform(c){
   }
  }
  if(skirt){
+   material('nylon')
+   loft(0,0x12203a,[[.026,.182,.126],[.055,.178,.124]],H?44:22,.87)
+   if(H)for(let i=0;i<40;i++){
+     const t=i*tau/40
+     const pw=v=>Math.sign(v)*pow(abs(v),.87)
+     oval(0,0xf4efde,.181*pw(cos(t)),i%2?.045:.035,.126*pw(sin(t)),.0022,.0022,.0022,5)
+   }
    material('cloth')
    loft(20,navy,[[-.454,.222,.221],[-.446,.224,.222],[-.36,.21,.2],[-.195,.193,.167],[-.073,.182,.136],[-.035,.178,.124],[.053,.174,.117]],H?68:32,.88,null,(v,a,i,c)=>{
      const crease=H?[.945,.934,1.025,1.029][i%4]:i%2?.932:1

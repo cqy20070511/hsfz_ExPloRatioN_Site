@@ -9,7 +9,7 @@ export function schoolDay(){
  let seed=246813
  const R=()=> (seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296
  const rand=n=>Math.floor(R()*n)
- const {seats,runners,courts,performers}=studyLife(),dorm=dormLife()
+ const {seats,runners,courts,performers,classrooms,mealsAt}=studyLife(),dorm=dormLife()
  const actors=[],nodes=[],index=new Map(),paths=campusPaths().concat(dorm.paths)
  function node([x,y,z]){
    const key=[x,y,z].map(v=>Math.round(v*1000)).join('/')
@@ -86,6 +86,6 @@ export function schoolDay(){
    const [x,z]=roomPoint(1,3,u,-1.975),[X,Z]=roomPoint(1,3,0,-1.26)
    person({x,y:3*4.05+rise+.014,z,a:Math.atan2(X-x,Z-z),act:'idle'},look)
  }
- return {nodes,actors,walkerCount:walkers.length}
+ return {nodes,actors,walkerCount:walkers.length,classrooms,mealsAt,bunks:dorm.bunks}
 }
 

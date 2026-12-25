@@ -1,10 +1,10 @@
 import * as T from 'three'
 
-// A small feeding spot, seen from +Z. Dimensions below are millimetres.
-// The fur markings are vertex colours, so the cats share the building batch.
-export function campusCats(w){
-  const floor=.069, tau=2*Math.PI, V=T.Vector3
-  const cream='#fff5df',ink='#201f25',jet='#303039',ginger='#dc853f',stripe='#9d4725'
+// Build both the fixed bowls and the articulated actors from the same
+// millimetre-scale contours. The animals keep their individual coat colours.
+export function catShapes(w,rig,palette=['#dc853f','#9d4725','#303039','#fff5df','#a6bb72']){
+  const floor=.069,tau=2*Math.PI,V=T.Vector3
+  const [ginger,stripe,jet,cream,iris]=palette,ink='#201f25'
   const fur=[ginger,jet,cream]
   const tints=new Map()
   let frame=new T.Matrix4()
@@ -21,17 +21,19 @@ export function campusCats(w){
     shape.setIndex(triangles)
     shape.applyMatrix4(frame)
     shape.computeVertexNormals()
-    const out=w.batch('plain').c, start=out.length
-    w.add(shape,0,floor,0,.001,.001,.001,'#ffffff')
+    const out=rig?[]:w.batch('plain').c, start=out.length
+    if(!rig)w.add(shape,0,floor,0,.001,.001,.001,'#ffffff')
     for(let i=0;i<points.length;i+=3){
       const tone=typeof paint==='function'?paint(points[i],points[i+1],points[i+2],i/3):paint
       if(!tints.has(tone))tints.set(tone,new T.Color(tone))
       const c=tints.get(tone),y=shape.attributes.position.getY(i/3)
-      const k=255*(.68+.32*Math.min(1,y/53))
+      const k=rig?255:255*(.68+.32*Math.min(1,y/53))
       out[start+i]=Math.round(c.r*k)
       out[start+i+1]=Math.round(c.g*k)
       out[start+i+2]=Math.round(c.b*k)
     }
+    if(rig)rig.add(shape,out)
+    shape.dispose()
   }
   // Horizontal contours describe a section through the haunch, shoulder,
   // cheek or rim. The same topology works along a leg or a curved tail.
@@ -87,20 +89,18 @@ export function campusCats(w){
     for(const s of [-1,1]){
       const coat=k===2?(s<0?ginger:jet):fur[k]
       // Curved, cupped ears. The inset is bounded by a narrow fur edge.
-      local(41*s,32,-7,s*.28,0,-s*.24,()=>{
+      rig.ear(s,()=>{
         profile([[-10,0,26,20],[12,-2,24,14],[39,-6,12,8],[56,-9,3,2]],coat,8)
         profile([[7,12,14,3],[17,10,15,4],[42,1,4,2],[48,-2,1,1]],'#dc9386',6)
       })
-      local(27*s,7,51,.4*s,0,.155*s,()=>{
-        if(k===2){
-          cord([[-13,1,1,1],[0,-3,3,2],[11,0,2,.6]],ink,5)
-        }else{
-          oval(0,0,0,13.3,10.6,4.7,'#15171c')
-          oval(0,-.3,2,11.8,9.3,4.4,k?'#e7ba57':'#a6bb72')
-          oval(0,0,5,4.1,9,2.3,'#101418',6)
-          oval(-2,3.4,7,1.9,1.8,.9,'#ffffff',5)
-        }
+      rig.eye(s,()=>{
+        oval(0,0,0,13.5,10.8,4.8,'#10161c',12)
+        oval(0,-.3,2,11.8,9.3,4.4,iris,12)
+        oval(0,0,5,4.8,9,2.3,'#0f1419',9)
+        oval(-2.4,3.4,7.5,2.3,2.1,.9,'#ffffff',7)
+        oval(2.9,-2.2,7.1,.95,.87,.4,'#f9f8df',6)
       })
+      rig.lid(()=>cord([[-12,1,1,1],[-6,3.4,2,1.75],[1,4,2.6,1.9],[7,3,2,1.7],[12,1,1,.8]],'#281d20',6))
       oval(12*s,-19,51,19,15,16,cream)
       for(let j=-1;j<=1;j++)cord([
         [s*20,-19+j*4,64,1],[s*49,-19+j*8,68,.72],[s*(79+5*j),-24+j*16,64,.28]
@@ -116,68 +116,11 @@ export function campusCats(w){
     oval(x,15,z,24,15,32,cream)
     for(let i of [-1,1])cord([[x+i*7,17,z+31,.6],[x+i*7,24,z+23,.8]],'#bfa78e',4)
   }
-  // Alert ginger tabby. The folded hind legs support a rising, forward-
-  // leaning ribcage; its tail curves around the forepaws.
-  local(-548,0,74,.36,0,0,()=>{
-    profile([[6,-69,60,68],[46,-73,91,98],[96,-72,86,104],[142,-47,75,108],
-      [187,-16,68,102],[234,13,63,82],[266,39,54,59],[305,66,42,48]],
-      (x,y,z)=>z>52&&Math.abs(x)<43?cream:Math.abs(x)>48&&[46,142,234].includes(y)?stripe:ginger,16)
-    for(const s of [-1,1]){
-      oval(59*s,76,-51,51,74,78,(x,y,z)=>y>110&&z< -54?stripe:ginger,10)
-      paw(s*78,24)
-      profile([[11,93,17,20,s*30],[42,88,19,20,s*29],[70,83,20,20,s*29],
-        [125,66,21,23,s*34],[175,44,25,32,s*39],[229,44,32,41,s*42],
-        [258,29,16,28,s*36]],(x,y)=>y<58?cream:y===125?stripe:ginger,9)
-      paw(s*30,108)
-    }
-    cord([[0,57,-140,20],[-65,43,-173,21],[-121,27,-130,23],[-144,22,-53,22],
-      [-141,21,34,21],[-114,19,98,19],[-85,17,135,18],[-53,15,165,16],
-      [-11,13,173,14],[22,12,165,11],[33,12,157,5]],
-      (x,y,z,i)=>i>=72?cream:Math.floor(i/8)%2?stripe:ginger,8)
-    local(0,319,81,-.18,-.28,.09,()=>face(0))
-  })
-  // Tuxedo, bending its neck over the kibble. Its weight is on the
-  // extended forelegs and hocks; the white chin just meets the food.
-  local(28,0,-87,-.71,0,0,()=>{
-    rings(14,9,(j,c,s)=>{
-      const [z,y,dx,dy]=[[-193,189,31,42],[-157,199,68,82],[-97,194,77,89],
-        [-29,183,68,81],[37,173,65,82],[91,169,69,81],[131,162,58,67],
-        [171,148,45,54],[213,137,41,43]][j]
-      return [c*dx,y-s*dy,z]
-    },(x,y,z)=>y<112||z>155&&y<136?cream:jet)
-    for(const s of [-1,1]){
-      const a=s*11
-      profile([[13,-158+a,17,18,46*s],[70,-177+a,18,24,47*s],[113,-136+a,27,42,51*s],
-        [151,-116+a,35,55,48*s],[196,-127+a,36,60,46*s],[233,-135+a,22,40,44*s]],
-        (x,y)=>y<55?cream:jet,9)
-      paw(46*s,-144+a)
-      profile([[12,120+a,16,18,35*s],[57,114+a,17,18,39*s],[115,91+a,21,28,43*s],
-        [179,94+a,26,36,43*s],[203,89+a,17,18,39*s]],(x,y)=>y<63?cream:jet,8)
-      paw(35*s,133+a)
-    }
-    cord([[0,218,-170,20],[4,235,-213,22],[5,271,-239,20],[-3,324,-254,18],
-      [-17,365,-265,16],[-45,398,-268,15],[-78,411,-264,14],[-108,406,-252,12],
-      [-127,390,-240,10],[-133,382,-231,5]],(x)=>x< -96?cream:jet,8)
-    local(0,129,235,0,.91,0,()=>face(1))
-    local(0,0,266,0,0,0,()=>bowl(true))
-  })
-  // Calico stretching out by the water.
-  local(705,0,-78,-.96,0,0,()=>{
-    profile([[3,-39,65,150],[25,-48,89,198],[77,-50,92,201],[118,-58,80,174],
-      [149,-67,59,143],[161,-81,29,87]],(x,y,z)=>{
-      if(y<27)return cream
-      if((x+46)**2+(z+151)**2<5500||x>49&&z>20)return jet
-      return (x-52)**2+(z+98)**2<6500||x< -32&&z>10?ginger:cream
-    },18)
-    for(const s of [-1,1]){
-      oval(46*s,33,137,28,30,84,cream)
-      paw(46*s,212+12*s)
-    }
-    cord([[0,63,-228,20],[63,42,-240,20],[110,27,-204,19],[122,21,-144,21],
-      [116,20,-92,20],[101,18,-39,18],[96,17,4,17],[103,15,40,14],[109,13,53,7]],
-      (x,y,z)=>z< -110?jet:z< -39?ginger:cream,8)
-    local(0,135,129,.66,-.14,-.06,()=>face(2))
-  })
+  return {local,profile,oval,cord,rings,face,paw}
+}
+export function campusCats(w){
+  const {profile,local,cord}=catShapes(w)
+  const cream='#fff5df'
   function bowl(food){
     const glaze=food?'#53908c':'#4388a8'
     profile([[1,0,79,79],[6,0,88,88],[19,0,94,94],[44,0,99,99],[50,0,100,100],
@@ -197,6 +140,7 @@ export function campusCats(w){
       cord([[41,41,-51,1],[57,41,-32,2],[64,41,-14,1]],'#d7f5fc',4)
     }
   }
+  local(-145,0,115,0,0,0,()=>bowl(true))
   local(202,0,189,0,0,0,()=>bowl(false))
   for(const [x,z] of [[-214,194],[-130,254],[-193,210],[-56,209],[-73,203],[-40,156]])
     profile([[1,z,6,5,x],[5,z,8,6,x],[9,z,5,4,x]],'#9a5a2b',5)

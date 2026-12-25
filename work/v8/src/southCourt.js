@@ -1,14 +1,7 @@
 import {Shape,Vector2,ExtrudeGeometry} from 'three'
-import {roomPoint,angle,rise,stepZ} from './plan.js'
+import {courtEdge,angle,rise,stepZ} from './plan.js'
 import {leaderBoard,dispensers} from './amenities.js'
 const F=4.05,pi=Math.PI
-// Fill the former blind bay beside the lift all the way to the *actual*
-// south gable of room 05. This footprint is shared with the floor selector.
-export function courtEdge(s){
-  const A=roomPoint(s,4,-s*5,-6), B=roomPoint(s,4,-s*5,2.27)
-  return [A,B,[s*32.5,B[1]],[s*32.5,28],[s*35.72,28],[s*35.72,27.22],
-    [s*36.6,27.22],[s*36.6,stepZ],[s*28.16,stepZ]]
-}
 function planters(w,s,A,P,y,fl){
   const L=Math.hypot(A[0]-P[0],A[1]-P[1])
   w.at((A[0]+P[0])/2,(A[1]+P[1])/2,-s*Math.atan2(P[1]-A[1],Math.abs(P[0]-A[0])),()=>{
@@ -16,8 +9,11 @@ function planters(w,s,A,P,y,fl){
     if(fl===7){w.box(0,y+.29,0,L+.04,.68,.27,'#d8c0a4',0,'ceramic');return}
     w.wall(0,y+.455,0,L+.07,.921,.204,'#f1ece2',0,'ceramic')
     w.box(0,y+.935,0,L+.12,.055,.245,'#d8d8c8',0,'granite')
+    // The handrail and projecting trough must be cleared before a fall.
+    w.hit(0,y+1.027,0,L,.27,.07)
     w.at(-.41*s,0,0,()=>{
     const len=L-.92
+    w.hit(0,y+.487,.37,len+.025,.81,.636)
     w.box(0,y+.46,.37,len-.04,.75,.56,'#efe1c4',0,'ceramic')
     w.box(0,y+.846,.37,len+.025,.082,.636,'#d8c0aa',0,'granite')
     w.box(0,y+.892,.37,len-.12,.015,.505,'#624a30')

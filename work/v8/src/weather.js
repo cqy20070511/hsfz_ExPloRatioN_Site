@@ -1,9 +1,11 @@
+import {parasolMask} from './diningPlan.js'
+import {eastMask} from './eastPlan.js'
 import * as T from 'three'
 import {breeze,plazaStone} from './grounds.js'
 
 // World-space rain. Columns in a covered area stop at the roof, including the
 // open-sided teaching galleries. Ground contacts share the very same mask.
-const exposure = `
+export const campusRoofs = `
   vec2 gym(vec2 p) {
     return mat2(.942755,-.333487,.333487,.942755)*(p+vec2(84.,42.));
   }
@@ -20,40 +22,75 @@ const exposure = `
         inside(wing,vec2(37.65,34.),vec2(11.67,6.5)) ||
         inside(p,vec2(0.,44.),vec2(33.,7.6))) return 25.2;
     if (inside(p,vec2(0.,-51.),vec2(29.,7.65))) return abs(p.x)<13.7?20.6:16.5;
-    if (inside(wing,vec2(34.5,-36.5),vec2(1.32,2.7)) || inside(wing,vec2(26.45,-41.25),vec2(1.31,1.42))) return 7.5;
+    // Covered returns, including the eaves immediately above the first
+    // steps. Rain still falls across the open forecourt between the wings.
+    if (inside(wing,vec2(34.5,-36.5),vec2(1.32,2.7)) ||
+        inside(wing,vec2(37.314,-39.95),vec2(12.08,1.09)) ||
+        inside(wing,vec2(26.45,-41.25),vec2(1.31,1.42))) return 7.5;
+    if (inside(wing,vec2(18.4,-43.22),vec2(9.7,1.23))) return 16.5;
+    if (inside(wing,vec2(39.4,41.51),vec2(2.82,1.11)) ||
+        (wing.x<30.7 && wing.x>24.71 && wing.y>23.51 &&
+          wing.y<30.52 && wing.y>27.91-.674*(wing.x-24.74) &&
+          wing.y<27.96+.761*(wing.x-24.74)) ||
+        (wing.x<30.7 && wing.x>25.47 && wing.y>=-22.1 &&
+          wing.y< -22.+1.14*(wing.x-25.47))) return 25.2;
     if (inside(wing,vec2(39.,-51.),vec2(11.1,11.7))) return 11.7;
     if (inside(p,vec2(-94.,15.),vec2(19.52,13.44))) return 13.5;
-    if (inside(p,vec2(-73.8,15.),vec2(1.44,4.22))) return 4.6;
+    if (abs(p.y-33.3)<4.54 && p.x>=-113. && p.x< -42.49){
+      if (p.x< -74.) return 6.8;
+      if (p.x< -67.09) return 4.674+(-67.09-p.x)*.286;
+      if (p.x< -61.52) return 4.674;
+      return p.x< -51.09?5.04:4.21;
+    }
     if (inside(p,vec2(0.,-42.8),vec2(6.,1.77))) return 4.;
     vec2 g=gym(p);
     if (abs(g.x)<19.62 && abs(g.y)<35.6) return 28.4;
     if (g.x>18. && g.x<23.98 && abs(g.y)<12.35) return 9.5;
-    if (inside(track(p),vec2(53.,0.),vec2(9.3,16.7))) return 9.7;
+    vec2 stand=track(p);
+    if (inside(stand,vec2(58.98,0.),vec2(8.49,15.83))) return 10.51;
+    if (inside(abs(stand),vec2(64.41,17.78),vec2(1.16,2.58))) {
+      float run = clamp((abs(stand.y)-16.63)/2.43,0.,1.);
+      return 6.25-1.545*(stand.x < 64.41 && abs(stand.y)>16.63 ? 2.-run : run);
+    }
+    if (inside(stand,vec2(57.475,0.),vec2(5.775,40.))) return 3.15+.31*clamp(ceil((stand.x-53.75)/.74),0.,10.);
     if (inside(p,vec2(-99.,60.),vec2(26.5,20.7))) return 27.;
     if (inside(p,vec2(97.,54.),vec2(10.,17.))) return 23.;
     if (inside(p,vec2(156.,62.),vec2(41.,18.7))) return 16.;
+    if (inside(p,vec2(70.,-29.14),vec2(2.76))) return 3.12;
+    if (inside(p,vec2(66.2,-57.66),vec2(2.05,1.56))) return 2.69;
     if (inside(p,vec2(142.8,-70),vec2(26.4,21.3))) return 13.;
     if (inside(p,vec2(113.75,-74),vec2(3,10.9))) return 8.5;
+    if (inside(p,vec2(104.56,-85.9),vec2(6.6,10.56))) return 7.7;
     if (inside(p,vec2(107.25,-88.6),vec2(9.6,12.94))) return 4.;
     if (inside(p,vec2(121.95,-96),vec2(5.65,5.04))) return 4.;
     if (inside(p,vec2(94,-97),vec2(4.11,4.12))) return 4.;
-    if (inside(p,vec2(93.325,-81.5),vec2(4.84,4.62))) return 3.8;
+    if (inside(p,vec2(93.12,-81.5),vec2(4.86,4.86))) return 3.97;
+    if (inside(p,vec2(86.77,-84.8),vec2(1.94,8.16))) return 4.2;
     if (inside(p,vec2(108.2,-61.43),vec2(3.84,4.19))) return 3.6;
-    if (inside(p,vec2(104.55,-75.7),vec2(6.4,0.96))) return 2.72;
+    if (inside(p,vec2(104.65,-75.46),vec2(6.51,1.01))) return 2.8;
+    if (inside(p,vec2(116.,-72.),vec2(30.,31.)) && (${parasolMask})) return 2.4;
     if (abs(p.x-140.)<42.5 && min(abs(p.y+2.),abs(abs(p.y+1.5)-31.5))<6.) return 24.;
+    if (inside(p,vec2(98.,30.),vec2(2.66,3.55))) return 4.36;
+    if (${eastMask}) return 4.04;
     if (inside(p,vec2(0.,102.),vec2(14.4,1.6))) return 7.4;
     if (abs(p.x)<2.1 && abs(p.y)<11.9) return 1.55;
     return 0.;
   }
+`
+const exposure=campusRoofs+`
   float surface(vec2 p) {
     vec2 g=gym(p);
+    if (inside(p,vec2(-56.,25.5),vec2(5.02,66.))) return .075;
+    if(p.y<=-41.6 && length((p-vec2(79.6,-41.6))/vec2(5.66,3.96))<=1.) return .245;
+    if(inside(p,vec2(77.2,-52.2),vec2(14.2,10.6))) return .065;
     float r=length(p);
-    if (r<14.5) return r<8.1?.098:.087;
+    if (r<14.55) return r<7.55?.099:r<8.64?.113:r<9.49?.17:r<10.35?.228:r<11.24?.293:p.y>0.?.11:.09;
     if (abs(g.y)<14.5 && g.x>19.2 && g.x<30.75) return .1;
     if (inside(p,vec2(0.),vec2(51.,56.5))) return max(abs(p.x),abs(p.y))<15.4?.079:min(abs(p.x),abs(p.y))<2.9?.067:.047;
     if (inside(p,vec2(-5.86,85.66),vec2(6.94,10.86))) return .083;
     if (inside(p,vec2(0.,78.),vec2(15.5,43.5))) return .072;
-    if (inside(track(p),vec2(0.),vec2(45.,76.))) return .082;
+    vec2 f=track(p);
+    if (length(vec2(f.x,max(0.,abs(f.y)-42.)))<45.5 || inside(f,vec2(44.,-4.),vec2(8.,57.))) return .082;
     return .028;
   }
 `
@@ -321,10 +358,10 @@ export function precipitation(scene){
   return (dt,cam,isRain,dark=false)=>{
     clock.value+=dt
     breeze.value=clock.value
-    night.value=dark?1:0
+    night.value=+dark
     layers.rain.visible=!!isRain&&cam.position.y<40
     layers.splash.visible=!!isRain&&cam.position.y<22
     animate(dt,cam,!!isRain)
-    light(cam,!!isRain,dark)
+    light(cam,!!isRain,dark>.43)
   }
 }

@@ -1,6 +1,8 @@
 # 聚清漫游 · 华师附中石牌校区
 
-在聚清园走过状元桥，乘观光电梯去东楼五层，去教室看看各班的黑板报。校园可用第一人称或第三人称探索，支持切换天气、查看楼层图和选择 188 个校园机位。这里是一份非官方的校园复原，建筑与班级布景综合了不同年份的素材。
+在聚清园走过状元桥，乘观光电梯去东楼五层，去教室看看各班的黑板报。校园可用第一人称或第三人称探索，支持切换天气、查看楼层图和选择 320 个网页机位。这里是一份非官方的校园复原，建筑与班级布景综合了不同年份的素材。
+
+[在线漫游](https://hsfz-exploration-site.netlify.app/) · [校友廊旁的田径场闸门](https://hsfz-exploration-site.netlify.app/#p=311) · [看台后梯](https://hsfz-exploration-site.netlify.app/#p=317)
 
 ## [下载 2.1](https://github.com/cqy20070511/hsfz_ExPloRatioN_Site/releases/tag/v2.1)
 

@@ -70,14 +70,14 @@ function photo(w,uv,isScreen,x,y,z,width,height){
     w.materials[material]=isScreen?
       new T.MeshBasicMaterial({map,name:'华附 · 一体机课件',color:0xf9fbff}):
       new T.MeshPhongMaterial({map,name:page,shininess:6,specular:0x17181a})
-    if(!isScreen)w.materials[material].color.multiplyScalar(1.32)
+    if(!isScreen)w.materials[material].color.multiplyScalar(page==='hsfzWall504'?1.86:1.32)
   }
   w.add(plane,x,y,z,width,height,1,'white',0,material,null,{x:u,y:v,w:du,h:dv})
 }
 
 // This pass is outside the shared furniture kits. The same storey transform
 // also handles the reversed fifth bay and the mirrored west wing.
-export function roomMedia(w,side,title,F,chalk){
+export function roomMedia(w,side,title,F,chalk,noticeBoard){
  for(let floor=2;floor<=6;floor++){
    w.group(title+' · '+floor+'F 板报与课件')
    for(const [i,b] of bays.entries()){
@@ -88,8 +88,13 @@ export function roomMedia(w,side,title,F,chalk){
        w.at(4.87,-1.84+(front<0?.86:-.20),-Math.PI/2,()=>{
          // The school uses both long and standard boards. Size the
          // aluminium surround with the photograph so lettering keeps its aspect.
-         const src=pages.rear[wall],W=meeting?4.92:5.035,x=meeting?-.01:-.98
-         const H=Math.min(1.49,Math.max(1.15,W*scale/src[5])),Y=y+1.82
+         // Keep the whole 东504 drawing between the open corridor and balcony
+         // doors, facing the centre aisle. Match the photograph's full aspect.
+         const sprint=wall==='class504'
+         noticeBoard(w,y,meeting||sprint?-3.02:2.083,lesson==='interactive',meeting)
+         const src=pages.rear[wall]
+         const [W,x]=sprint?[4.40,.20]:meeting?[4.92,-.01]:[5.035,-.98]
+         const height=W*scale/src[5],H=sprint?height:Math.min(1.49,Math.max(1.15,height)),Y=y+1.82
          w.box(x,Y,.031,W+.085,H+.08,.081,'#c4bdaa',0,'paint')
          for(const s of [-1,1]){
            w.box(x,Y+s*(H/2+.015),.087,W+.079,.027,.034,'#d7d3c8',0,'metal')
@@ -103,6 +108,12 @@ export function roomMedia(w,side,title,F,chalk){
        })
        if(lesson==='interactive')return // The original live 东503 screen and handwritten message.
        w.at(-4.87,-1.84,Math.PI/2,()=>{
+         if(room==='东504'){
+           for(const s of [-1,1])w.box(s*2.055,y+1.89,.173,1.31,1.57,.01,'#183d33',0,'chalkboard')
+           for(const [j,word] of ['trapped','item','rejected'].entries())
+             w.sign(word,1.97,y+2.186-.159*j,.182,.411,.126,'#d7d7c8')
+           return
+         }
          photo(w,pages.front[lesson],true,0,y+1.89,.303,2.66,1.5)
          const index=keys.indexOf(lesson)
          if(index<0)throw Error('No board notes for '+lesson)

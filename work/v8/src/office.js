@@ -48,7 +48,7 @@ function officeKit(w,s){
   const leaf=(x,y,z,rx,ry,rz,c)=>w.bush(x,y+F,z,rx,ry,rz,c)
   const label=(txt,x,y,z,ww,h,col,bg,rot=0)=>w.sign(txt,x,y+F,z,ww,h,col,bg,rot)
   box(.75*s,.009,-2.785,5.708,.018,5.423,'#afd1d9','runner')
-  box(.75*s,3.238,-2.783,5.72,.137,5.46,plaster,'tiles')
+  box(.75*s,3.238,-2.783,5.72,.137,5.46,plaster,s>0?'plaster':'tiles')
   wall(-2.125*s,1.887,-2.8,.17,3.774,5.6,plaster,'mosaic')
   wall(.75*s,1.887,-5.51,5.92,3.774,.18,plaster,'ceramic')
   for(const side of [-1,1]){
@@ -83,9 +83,9 @@ function officeKit(w,s){
     })
   }
   door(-1.382*s,.913,0,s)
-  door(1.382*s,1.786,-1.193*s,-s)
+  door(1.382*s,1.786,s>0?-1.725:1.193,-s)
   box(0,.022,-.156,2.831,.036,.175,'#707980','metal')
-  for(let u of [-1.01,1.94])for(let z of [-1.272,-3.982]){
+  if(s<0)for(let u of [-1.01,1.94])for(let z of [-1.272,-3.982]){
     box(u*s,3.162,z,.788,.047,.713,'#afb8ba')
     box(u*s,3.131,z,.723,.032,.677,'#fffef5','light')
   }

@@ -19,7 +19,7 @@ async function build(){
    display.add(key)
    for(const t of [rear,front])if(t&&!images[t[0]])images[t[0]]='data:image/webp;base64,'+raw('../webSurfaces/'+t[0]+'.webp','base64')
    const subject=b?.title||'东503 · 一体机开机彩蛋'
-   const caption=themes[id.split('-')[0]]||'二模涂鸦与军棋证明'
+   const caption=a.title||themes[id.split('-')[0]]||'二模涂鸦与军棋证明'
    const credit=b?.source.includes('/6589.html')?'知识城校区教学开放日':b?.source.includes('/2436.html')?'华附初中部线上课堂':b?.source.includes('/2437.html')?'华附线上课堂':key==='meeting'?'班会实拍':!b?'在讲台附近按 E 或轻触「开启一体机」':'华附公开教学资料'
    all[room]={label,caption,artist:a.label||'班级实拍',wallURL:a.url?a.source:null,rear,subject,credit,front,screenURL:b?.url?b.source:null}
   }

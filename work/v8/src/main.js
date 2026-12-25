@@ -1,3 +1,14 @@
+import {plantingLayers} from './plantingLayers.js'
+import {campusClock} from './campusClock.js'
+import {clockPanel} from './clockPanel.js'
+import {describe,stamp} from './campusTime.js'
+import {meetingScreen} from './classMeeting.js'
+import {gardenFish} from './jujingPond.js'
+import {traversal} from './traversal.js'
+import {pedestrians} from './pedestrians.js'
+import {pickups} from './pickups.js'
+import {lobbyPiano} from './piano.js'
+import {buildPiano} from './pianoModel.js'
 import {officeEvents} from './officeEvents.js'
 import {campusWater} from './campusWater.js'
 import {campusShop} from './campusShop.js'
@@ -10,20 +21,26 @@ import {schoolDoorSystem} from './schoolDoors.js'
 import {campusInteraction,classroomComputer} from './campusInteraction.js'
 import {diagram} from './diagram.js'
 import {roomPoint,approach,bays,frontSign,lessonYaw,bayT,rise} from './plan.js'
-import {setGymShow} from './auditorium.js'
+import {setGymShow,tickGymShow} from './auditorium.js'
 import {chess} from './chess.js'
+import {planeReflections} from './planeReflections.js'
 import {campusCulling} from './frustum.js'
 import {pipeline} from './shade.js'
 import {precipitation} from './weather.js'
-import {views} from './views.js'
+import {views,firstCatView,firstMovementView,class504View,photoViews,lunchView} from './views.js'
+import {catLife} from './catLife.js'
 import {liftSystem} from './junction.js'
 import * as T from 'three'
 import {World} from './world.js'
 import {academic} from './academic.js'
 import {grounds} from './grounds.js'
 import {library} from './library.js'
+import {eastSquare} from './eastSquare.js'
+import {alumniWalk} from './alumniWalk.js'
+import {eastGallery} from './eastGallery.js'
 import {outer} from './outer.js'
 import {makeAvatar} from './avatar.js'
+import {campusParty} from './campusParty.js'
 import {motion} from './motion.js'
 import {sites,place,drawMap} from './map.js'
 const $=id=>document.getElementById(id),cn=$('scene'),touch=matchMedia('(pointer:coarse)').matches
@@ -33,9 +50,12 @@ function start(){
   const compose=pipeline(renderer)
   let softShadows=true
   const scene=new T.Scene(),cam=new T.PerspectiveCamera(64,1,.13,562)
-  const w=new World()
-  grounds(w);academic(w);library(w);outer(w);const setChess=chess(w)
+  const w=new World();w.grove=[]
+  grounds(w);academic(w);library(w);outer(w);eastGallery(w);eastSquare(w);alumniWalk(w);const setChess=chess(w)
+  buildPiano(w)
   const model=w.finish();w.expand(model);scene.add(model);let show=true;setGymShow(model,show)
+  const foliage=plantingLayers(w,model,touch)
+  const fish=gardenFish(scene)
   const lightField=daylight(model)
   const students=studentRenderer(scene,model,touch,lightField)
   const dividers=model.getObjectByName('食堂 · 隔板与座号')
@@ -68,10 +88,12 @@ function start(){
   Object.assign(sun.shadow.camera,{left:-90,right:90,top:90,bottom:-90,near:1,far:549});sun.shadow.camera.updateProjectionMatrix()
   sun.shadow.normalBias=.043;sun.shadow.bias=-.00018
   const p=new T.Vector3(0,.069,19),mv=motion(w,p),keys={},vec=new T.Vector3()
+  const crowd=pedestrians(students.actors,p,mv,students.nodes)
+  const moves=traversal(p,mv,crowd)
   const doors=doorSystem(w,p,renderer)
   const school=schoolDoorSystem(w,model,p,renderer,students.actors)
   let air=false,orbitAngle=.48,elevation=.69,radius=152,focus=new T.Vector3(0,1,-6)
-  let yaw=0,pitch=.012,first=false,distance=4.45,zoom=4.45,fx=0,fz=0,t=0,last=performance.now(),dusk=false,tab='',collected=new Set(),look=null,joystick=null,stick=[0,0],active=false,hitMap
+  let yaw=0,pitch=.012,first=false,distance=4.45,zoom=4.45,fx=0,fz=0,t=0,last=performance.now(),tab='',collected=new Set(),look=null,joystick=null,stick=[0,0],active=false,hitMap
   let density=Math.min(devicePixelRatio,touch?1.13:1.5,Math.sqrt(3100000/(innerWidth*innerHeight)))
   function resize(){
     cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()
@@ -79,47 +101,29 @@ function start(){
   }
   resize();addEventListener('resize',resize)
   try{collected=new Set(JSON.parse(localStorage.getItem('juqing-v2')||'null')||JSON.parse(localStorage.getItem('juqing-v1')||'[]').filter(i=>i!==18))}catch{}
-  const icon=contents=>'<svg viewBox="0 0 24 24">'+contents+'</svg>'
-  let climate=0,raining=false,night=false
-  function weather(toggle){
-    if(toggle===true)climate=(climate+1)%4
-    if(typeof toggle==='number')climate=toggle
-    dusk=climate===1;raining=climate>=2;night=climate===3;sky.material.uniforms.night.value=+night;localLight.intensity=night?3.1:1.28
-    $('time').innerHTML=icon(dusk?'<path d="M2 18h20M5 21h14M6 15a6 6 0 0112 0M12 3v4M3 8l2 2m16-2l-2 2"/>':'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>')+'<span>'+(dusk?'落日':'晴朗')+'</span> '+(dusk?'17:42':'09:40')
-    sun.color.set(dusk?0xffb775:0xffefd5);sun.intensity=dusk?2.41:2.04
-    ambient.color.set(dusk?0xffeaea:0xe2f1ff);ambient.intensity=dusk?1.55:1.76
-    sun.position.copy(sun.target.position).add(dusk?new T.Vector3(-214,58,-24):new T.Vector3(109,186,102))
-    sky.material.uniforms.light.value.copy(sun.position).sub(sun.target.position)
-    sky.material.uniforms.day.value=dusk?0:1;scene.fog.color.set(dusk?0xf7c2a2:0xcce7f6)
-    sky.material.uniforms.rain.value=+raining
-    scene.fog.density=air?.00235:raining?.00925:.00465
-    if(raining){
-      $('time').innerHTML=icon('<path d="M4 14a4 4 0 010-8A6 6 0 0116 6a4 4 0 010 8H4Zm2 3-1 3m6-3-1 3m6-3-1 3"/>')+'<span>阵雨</span> 16:20'
-      sun.color.set(0xd5eaff);sun.intensity=.65;ambient.color.set(0xd9e4eb);ambient.intensity=1.85
-      scene.fog.color.set(0xc2cbd2)
-      if(night){
-        $('time').innerHTML=$('time').innerHTML.replace('阵雨','雨夜').replace('16:20','20:13')
-        sun.intensity=.095;ambient.intensity=.36;ambient.color.set(0x97b7ec)
-        scene.fog.color.set(0x1e283e)
-      }
-    }
-    renderer.shadowMap.needsUpdate=true
-  }
-  weather()
-  const walkingSound=audio()
+  const walkingSound=audio(()=>clock.rain<.2)
   let toastID=0
   function toast(s){clearTimeout(toastID);$('toast').textContent=s;$('toast').style.opacity=1;toastID=setTimeout(()=>$('toast').style.opacity=0,2200)}
   const lifts=liftSystem(w,model,p,name=>{
     yaw=p.x>0?-.78:.78;pitch=.18;mode(true);reset();toast(name+'电梯 · 按 1 至 6 选层')
   },toast)
-  const computer=classroomComputer(model,p,$,panel)
+  const computer=classroomComputer(model,p,$,panel),meeting=meetingScreen(model,p,$,panel)
   scene.add(cam)
   const water=campusWater(scene,p,toast),shop=campusShop(p,cam,toast)
-  const office=officeEvents({scene,avatar,students,p,$,toast,panel})
-  const interaction=campusInteraction({w,p,water,shop,mv,students,doors,school,computer,office,gym,$,toast,reset,getYaw:()=>yaw,
+  const office=officeEvents({scene,avatar,p,$,toast,panel})
+  const loot=pickups({scene,p,mv,weekly:office.weekly,$,toast,panel,yaw:()=>yaw})
+  const piano=lobbyPiano({scene,p,avatar,panel,$})
+  const cats=catLife({scene,mv,p,$,sound:walkingSound})
+  let savedLens=1
+  const interaction=campusInteraction({w,p,water,shop,mv,students,doors,school,computer,meeting,office,gym,piano,cats,$,toast,reset,getYaw:()=>yaw,
     face:(a,b)=>{yaw=a;pitch=b;avatar.root.rotation.y=-a;lens(1);interact()}})
+  const clock=campusClock({scene,w,sun,ambient,localLight,sky,renderer,button:$('time'),air:()=>air,
+    onSeek:m=>{
+      toast(stamp(m)+' · '+describe(m))
+    }})
+  const dial=clockPanel($,panel,clock)
   function aerial(on){
-    if(lifts.riding||air===on)return
+    if(lifts.riding||moves.state||air===on)return
     interaction.end()
     air=on;lens();reset();interact()
     $('aerial').style.color=air?'#ffd680':'white'
@@ -130,7 +134,7 @@ function start(){
       toast(touch?'拖动环绕 · 摇杆平移 · 点击图层图标返回':'拖动环绕 · 滚轮缩放 · WASD 平移 · G 返回')
       focus.set(clamp(p.x,-95,95),0,clamp(p.z,-125,60));radius=155;orbitAngle=.47;elevation=.755
       scene.fog.density=.00235
-    }else scene.fog.density=raining?.00925:.00465
+    }else scene.fog.density=.00465+clock.rain*.0046
     updateArea()
   }
   function mode(s){if(air){aerial(false);return}first=s;lens();$('mode').textContent=s?'第一人称':'第三人称';$('dot').style.display=s?'block':'none'}
@@ -138,32 +142,46 @@ function start(){
   function interact(){active=true;$('tip').style.opacity=0}
   function travel(id,fl=2){
     if(lifts.riding)return
-    interaction.end()
+    moves.cancel();interaction.end()
     aerial(false);panel('')
     if(id===13)partitions(false)
+    if(id===12){show=true;setGymShow(model,show)}
     const [, ,x,z,ang,upper]=sites[id]
     p.set(x,id===6?2.469:(id===24||id===25)?2.229:(id===18||id===20||id===23)?.429:upper>1?(upper-1)*4.05:upper?(fl-1)*4.05+rise:.069,z)
-    lifts.update(0);yaw=ang;pitch=id===12?-.097:id===14?.22:upper?.06:.012;avatar.root.rotation.y=-yaw
+    lifts.update(0);yaw=ang;pitch=id===26?-.32:id===12?-.097:id===14?.22:upper?.06:.012;avatar.root.rotation.y=-yaw
     mode(!!upper||id>=18||[5,6,9,10,13,17,19].includes(id));distance=zoom;interact();updateArea()
   }
   function visit(index){
     if(lifts.riding)return
-    interaction.end()
-    const [title,ref,x,y,z,angle,angleV,focal,skyIndex=0,flag]=views[index]
-    aerial(false);panel('');mode(true);interact();p.set(x,y,z);lifts.update(0)
+    moves.cancel();interaction.end()
+    aerial(false);panel('');mode(true);interact()
+    const [title,ref,...normal]=views[index]
+    const bowl=title==='奥翔楼 · 花坛边的猫'
+    const nearby=bowl&&cats.actors.slice(0,3).some(a=>Math.hypot(a.x-normal[0],a.z-normal[2])<1.9)
+    const nearCat=index>=firstCatView&&index<firstMovementView?cats.visit(index-firstCatView):
+      bowl&&!nearby?cats.visit(cats.closestHomeCat()):null
+    const [x,y,z,angle,angleV,focal,,flag]=nearCat||normal
+    p.set(x,y,z);lifts.update(0)
     if(title.includes('食堂'))partitions(index===35)
     if(title.includes('棋艺社')||festival)chessDay(title.includes('棋艺社'))
-    weather(skyIndex)
-    if(index===10||index===16||title.startsWith('舞台')||title.startsWith('体育馆 · ')||title.startsWith('礼堂 · ')){show=!(index===10||index===16);setGymShow(model,show)}
+    if(index===10||index===16||title.startsWith('舞台')||title.startsWith('体育馆 · ')||title.startsWith('礼堂 · ')){show=index!==16;setGymShow(model,show)}
     if(typeof flag==='boolean')banners(flag)
     if(index>=104){
       const here=doors.nearby()
       if(here&&here.goal===0)doors.toggle(here)
     }
     yaw=angle;pitch=angleV;avatar.root.rotation.y=-yaw
-    lens(focal);updateArea();toast(title+'  ·  '+ref)
+    if(index===firstMovementView){mode(false);distance=zoom}
+    if(/^(体育馆四楼礼堂|上场前的礼堂|舞台 · |体育馆 · 手机星海|礼堂 · )/.test(title))lens(focal*Math.min(1,Math.max(.38,cam.aspect*.85)))
+    else if(bowl&&!nearCat)lens(Math.min(1.43,Math.max(.45,cam.aspect*.92)))
+    else if(index===lunchView)lens(focal*Math.min(1,Math.max(.225,cam.aspect*.606)))
+    else if(index>=photoViews)lens(focal*Math.min(1,Math.max(.389,cam.aspect*.91)))
+    else if(index===class504View)lens(Math.min(focal,cam.aspect*(cam.aspect<1?1.15:.975)))
+    else lens(title==='格物楼 · 钢琴'?Math.min(focal,Math.max(.63,cam.aspect*1.08)):focal)
+    updateArea()
+    toast(ref==='翻越练习'?title+'  ·  '+(touch?'点翻越':'按 Z 翻越'):nearCat?'校园猫 · '+cats.focus.name:title+'  ·  '+ref)
   }
-  views.map((_,i)=>i).sort((a,b)=>Number(a<180)-Number(b<180)||Number(a<160)-Number(b<160)||Number(a<104)-Number(b<104)).forEach(index=>{
+  views.map((_,i)=>i).sort((a,b)=>Number(a<188)-Number(b<188)||Number(a<180)-Number(b<180)||Number(a<160)-Number(b<160)||Number(a<104)-Number(b<104)).forEach(index=>{
     let [name,ref]=views[index]
     let b=document.createElement('button')
     b.innerHTML='<i>'+String(index+1).padStart(2,'0')+'</i><b>'+name+'</b><span>'+ref+'</span>'
@@ -190,7 +208,7 @@ function start(){
     return 0
   }
   function portal(){
-    if(air||tab||lifts.riding)return
+    if(air||tab||lifts.riding||moves.state)return
     if(lifts.onboard){lookAtDoor();return}
     if(interaction.use()){updateArea();return}
     const near=gym()
@@ -213,7 +231,7 @@ function start(){
   }
   function goRoom(s,i,fl){
     if(lifts.riding||fl<2||fl>6||i<0||i>4)return
-    interaction.end()
+    moves.cancel();interaction.end()
     aerial(false);panel('');interact();mode(true);lens(1)
     const [x,z]=roomPoint(s,i,-frontSign(s,i)*3.68,-1.95)
     p.set(x,(fl-1)*4.05+rise,z);lifts.update(0)
@@ -228,13 +246,21 @@ function start(){
   function panel(next){
     if(lifts.riding)return
     if(next===tab)next=''
+    if(tab==='clock')dial.close()
+    if(tab==='meeting')meeting.close()
     if(tab==='desktop')computer.close()
+    if(tab==='piano'){piano.close();lens(savedLens)}
     if(tab==='radio'||tab==='paper')office.close()
-    if(next&&interaction.partner)interaction.end()
+    if(next)cats.stop()
+    if(tab==='bag')$('bagPanel').close()
     tab=next;reset()
     if(document.pointerLockElement)document.exitPointerLock()
     if(tab==='radio'||tab==='paper'){interact();office.show(tab);return}
+    if(tab==='clock'){interact();$('modal').hidden=true;dial.open();return}
+    if(tab==='meeting'){interact();meeting.show();return}
     if(tab==='desktop'){interact();computer.show();return}
+    if(tab==='bag'){interact();loot.inventory();$('bagPanel').showModal();return}
+    if(tab==='piano'){interact();savedLens=cam.zoom;lens(1);piano.show();return}
     $('viewFilter').hidden=tab!=='views'
     if(tab==='views'){$('findView').value='';filterViews()}
     else if(document.activeElement===$('findView'))$('findView').blur()
@@ -251,7 +277,7 @@ function start(){
     document.querySelector('.sheet').scrollTop=0
     if(tab==='views'){
       $('heading').textContent='实景机位'
-      $('sub').textContent='输入 105 从东 505 走向小阳台，106 看晚霞。靠近门时按 E 开关。'
+      $('sub').textContent='209–213 试翻越，201–208 找猫，200 弹钢琴，190 去天文台。'
     }
     if(map){
       hitMap=drawMap($('atlas'),p,yaw,collected,true)
@@ -265,14 +291,19 @@ function start(){
     }
   }
   const full=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>toast('请用浏览器的全屏功能'))
-  $('time').onclick=()=>weather(true);$('map').onclick=$('mapButton').onclick=()=>panel('map')
+  $('time').onclick=()=>panel('clock');$('map').onclick=$('mapButton').onclick=()=>panel('map')
   $('how').onclick=()=>panel('help');$('close').onclick=()=>panel('')
   $('aerial').onclick=()=>aerial(!air);$('fullscreen').onclick=full;$('view').onclick=()=>mode(!first)
   $('modal').onclick=e=>{if(e.target===$('modal'))panel('')}
   $('atlas').onclick=e=>{let r=$('atlas').getBoundingClientRect(),i=hitMap((e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*1130/r.height);if(i>=0)travel(i)}
-  const rows=[['W A S D  /  左下摇杆','行走'],['Shift  /  奔跑键','按住奔跑'],['鼠标拖动  /  方向键','转动视角'],['单击画面  /  Esc','锁定或释放鼠标'],['V  /  滚轮','切换视角或调节距离'],['M  /  L','校园地图或教学区楼层图'],['数字 1–6','电梯内选择楼层'],['P  /  C','实景机位或切换毕业长联和彩旗'],['J','体育馆演出与校景切换'],['E  /  点按提示','与同学打招呼、坐下或起身、开关门、电梯转向、往返四楼场馆'],['X  /  换目标','切换附近的绿色同学标记或金色座位、门标记'],['1 / 2  ·  E','聊天时聊近况或问去处，按 E 告别'],['东南办公室 · 五楼','靠近会议桌或广播台按 E。带着试卷时按 I 或点右上角查看。'],['东 503 · 一体机','靠近前黑板按 E，点图标或按 1–3 打开应用页，Esc 返回桌面或关机'],['K  /  N','切换食堂隔板或修业楼棋艺社摊位'],['G  /  滚轮','俯瞰校园或缩放模型'],['T  /  B','切换天气或环境音'],['Q','切换接触阴影，低性能设备可关闭'],['F  /  H','全屏或隐藏界面'],['R  /  ?','返回聚清园或查看帮助']]
+  const rows=[['W A S D  /  左下摇杆','行走'],['Shift  /  奔跑键','按住奔跑'],['鼠标拖动  /  方向键','转动视角'],['单击画面  /  Esc','锁定或释放鼠标'],['V  /  滚轮','切换视角或调节距离'],['M  /  L','校园地图或教学区楼层图'],['数字 1–6','电梯内选择楼层'],['P  /  C','实景机位或切换毕业长联和彩旗'],['J','体育馆演出与校景切换'],['空格  /  跳跃','原地起跳或在行走、奔跑中起跳，可在空中调整方向'],['Z  /  翻越','靠近并面向矮墙、栏杆、闸机或打开的窗格。金色亮起时可以翻越。'],['F  /  拾取','靠近标有名称的物品后拾取，按 I 查看背包'],['I  /  背包','查看随身物品。数学周练卷在东南角五楼办公室，拾取后可从背包阅读。'],['E  /  点按提示','开关门、落座和起身、操作广播、摸猫、弹琴等'],['X  /  换目标','切换附近的互动目标'],['东 503 · 一体机','靠近前黑板按 E，点图标或按 1–3 打开应用页，Esc 返回桌面或关机'],['东 504 · 一体机','靠近讲台按 E 查看班会课件，可放大、关机和重新播放'],['K  /  N','切换食堂隔板或修业楼棋艺社摊位'],['G  /  滚轮','俯瞰校园或缩放模型'],['T  /  右上角时间','拖动表盘或输入时间。每 5 秒过 1 分钟，调时只改变光照和天气'],['B','开关环境音'],['Q','切换接触阴影，低性能设备可关闭'],['U  /  H','全屏或隐藏界面'],['R  /  ?','返回聚清园或查看帮助']]
+  rows.splice(9,0,['格物楼 · 一楼钢琴','机位 200。靠近按 E 弹琴，Z、Q、I 对应 C3、中央 C、C5。按住空格延音，Esc 离开。'])
+  rows.splice(9,0,['校园猫 · 201–208','奥翔楼一楼和门口有 3 只，东楼以东有 5 只。靠近按 E 或点提示摸摸它，按 X 换一只。开启环境音可听到呼噜声。'])
   $('keys').innerHTML=rows.map(([a,b])=>'<div class="row"><b>'+a+'</b><span>'+b+'</span></div>').join('')
-  $('tip').innerHTML=touch?'左侧摇杆移动 · 右侧滑动转向':'<span>W A S D</span> 移动　·　拖动环视　·　单击锁定鼠标'
+  const credit=document.createElement('p')
+  credit.innerHTML='钢琴采样来自 <a href="https://github.com/Tonejs/audio/tree/master/salamander" target="_blank" rel="noopener">Salamander Grand Piano</a> · Alexander Holm · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>。选用九个录音，播放时按半音移调。'
+  $('help').append(credit)
+  $('tip').innerHTML=touch?'左侧摇杆移动 · 右侧滑动转向':'<span>W A S D</span> 移动　·　拖动环视　·　<span>I</span> 背包'
   let level=document.createElement('div');level.className='glass';level.style.cssText='display:none;gap:6px;top:105px;left:var(--g);padding:6px';$('hud').append(level)
   function change(fl){
     if(!air&&lifts.onboard&&!lifts.riding){reset();mode(true);lifts.go(fl)}
@@ -286,9 +317,31 @@ function start(){
   faceDoor.style.cssText='font-size:12px;color:#fff;white-space:nowrap;padding:0 9px;background:#1b5c59;border-radius:15px;'
   function lookAtDoor(){mode(true);yaw=p.x>0?pi/2:-pi/2;pitch=.015;reset();lens(1)}
   faceDoor.onclick=lookAtDoor;level.append(faceDoor)
+  function canMove(){
+    return !air&&!tab&&!lifts.riding&&!lifts.onboard&&!interaction.seat&&!cats.active
+  }
+  function action(type){
+    if(!canMove()||moves.state)return
+    interact()
+    if(type==='pickup')loot.collect()
+    else if(type==='jump')moves.jump()
+    else if(!moves.vault(yaw))toast('靠近并面向低处障碍，留出落脚空间')
+    else avatar.root.rotation.y=-moves.path.yaw
+    updateArea()
+  }
+  for(const id of ['jump','vault','pickup']){
+    const button=$(id)
+    button.onpointerdown=e=>{if(e.button===0){e.preventDefault();action(id)}}
+    button.onclick=e=>{if(e.detail===0)action(id)}
+  }
   function updateArea(){
-    if(!air&&!tab&&!lifts.riding&&!lifts.onboard)office.checkEntry()
-    interaction.refresh(!air&&!lifts.riding&&!lifts.onboard)
+    const ready=canMove()
+    if(ready&&!moves.state)office.checkEntry()
+    interaction.refresh(!air&&!lifts.riding&&!lifts.onboard&&!moves.state)
+    $('movement').hidden=!ready
+    $('hud').toggleAttribute('data-moving',!!moves.state)
+    $('vault').classList.toggle('ready',!!(ready&&moves.find(yaw)))
+    loot.nearby(ready&&!moves.state)
     let [name,id]=place(p)
     $('name').textContent=air?'校园鸟瞰':name;level.style.display=lifts.onboard&&!air?'flex':'none'
     Array.from(level.children).slice(0,6).forEach((b,i)=>{b.style.background=Math.round(p.y/4.05)===i?'#c37934':'transparent'})
@@ -302,7 +355,14 @@ function start(){
   addEventListener('keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return
     let k=e.code
+    if(tab==='clock'){dial.key(e);return}
+    if(tab==='piano'){piano.key(e);return}
+    if(tab==='bag'){
+      if(k==='KeyI'||k==='Escape'){e.preventDefault();if(!e.repeat)panel('')}
+      return
+    }
     if(tab==='radio'||tab==='paper'){office.key(e);return}
+    if(tab==='meeting'){meeting.key(e);return}
     if(tab==='desktop'){computer.key(e);return}
     if(tab==='views'&&e.target!==$('findView')&&/^[0-9]$/.test(e.key)){
       e.preventDefault();$('findView').focus();$('findView').value=e.key;filterViews();return
@@ -315,26 +375,37 @@ function start(){
     }
     if(k.startsWith('Arrow')||k==='Space')e.preventDefault()
     if(e.repeat)return
-    if(!tab&&interaction.partner&&(k==='Digit1'||k==='Digit2')){interaction.topic(+k[5]);return}
-    if(!tab&&k==='Escape'&&(interaction.partner||interaction.seat)){interaction.end();updateArea();return}
+    if(!tab&&cats.active){
+      if(k==='Escape'||k==='KeyE'){e.preventDefault();cats.stop();updateArea();return}
+      if(['KeyW','KeyA','KeyS','KeyD','KeyV'].includes(k))cats.stop()
+    }
+    if(!tab&&k==='Escape'&&interaction.seat){interaction.end();updateArea();return}
     if(k==='Escape'){panel('');$('hud').hidden=false;return}
     if(k==='KeyE'&&lifts.onboard){lookAtDoor();return}
     if(k==='KeyL'){panel('plan');return}if(k==='KeyP'){panel('views');return}if(k==='KeyM'){panel('map');return}if(k==='Slash'){panel('help');return}
     if(tab)return
     keys[k]=true
     if(/^Digit[1-6]$/.test(k))change(+k[5])
-    if(k==='KeyI'){office.read();return}
+    if(k==='KeyI'){panel('bag');return}
+    if(k==='Space'){action('jump');return}
+    if(k==='KeyZ'){action('vault');return}
+    if(k==='KeyF'){action('pickup');return}
     if(k==='KeyE'){e.preventDefault();portal()}
     if(k==='KeyX')interaction.next()
     if(k==='KeyC'){banners(!ribbon.visible);toast(ribbon.visible?'展示毕业长联':'日常外观')}
     if(k==='KeyN'){chessDay(!festival);toast(festival?'修业楼 · 棋艺社开放日':'修业楼 · 日常架空层')}
     if(k==='KeyK'){partitions(!dividers.visible);toast(dividers.visible?'食堂 · 隔板与座号':'食堂 · 开敞长桌')}
-    if(k==='KeyJ'){show=!show;setGymShow(model,show);toast(show?'体育馆 · 舞台演出':'体育馆 · 校景大屏')}
+    if(k==='KeyJ'){
+      if(interaction.seat?.kind==='礼堂座')interaction.end()
+      show=!show
+      setGymShow(model,show,p)
+      toast(show?'体育馆 · 青春旋律艺术节':'体育馆 · 校景大屏')
+    }
     if(k==='KeyG')aerial(!air)
     if(k==='KeyV')mode(!first)
-    if(k==='KeyT')weather(true)
+    if(k==='KeyT')panel('clock')
     if(k==='KeyQ'){softShadows=!softShadows;toast(softShadows?'接触阴影已开启':'接触阴影已关闭')}
-    if(k==='KeyF')full()
+    if(k==='KeyU')full()
     if(k==='KeyB')$('sound').click()
     if(k==='KeyH')$('hud').hidden=!$('hud').hidden
     if(k==='KeyR')travel(0)
@@ -343,6 +414,7 @@ function start(){
   addEventListener('keyup',e=>keys[e.code]=false)
   addEventListener('blur',reset)
   function orbit(dx,dy){
+    if(cats.active&&(Math.abs(dx)+Math.abs(dy)>.001))cats.stop()
     if(air){orbitAngle+=dx;elevation=clamp(elevation+dy,.25,1.54);return}
     yaw+=dx;pitch=clamp(pitch+dy,-1.17,1.24)
   }
@@ -381,10 +453,23 @@ function start(){
   $('run').onpointerup=$('run').onpointercancel=()=>keys.ShiftLeft=false
   const key=k=>keys[k]?1:0
   const culling=campusCulling(model)
+  const planar=planeReflections(renderer,scene,model,sky,avatar,culling,lightField.planar,touch,students.pool)
   let areaTime=0,stepTime=0,frames=0
+  const party=campusParty({T,scene,makeAvatar,lightField,p,avatar,travel,mv,interaction,
+    blocked:()=>!!(tab||air||lifts.riding||lifts.onboard||cats.active||moves.state),
+    view:()=>{mode(false);pitch=-.085;if(innerWidth<innerHeight)zoom=5.9;distance=zoom}})
   function frame(now){
     let dt=Math.max(.0001,Math.min(.08,(now-last)/1000));last=now;t+=dt
-    if(!tab){lifts.update(dt);doors.update(dt);school.update(dt)}
+    w.gardenReaders(p)
+    clock.tick(now,tab==='clock'||!$('cover').hidden)
+    const night=clock.night>.59
+    crowd.index(show,tab==='clock'?0:dt)
+    if(cats.active&&Math.hypot(...stick)>.04)cats.stop()
+    cats.step(dt,cam)
+    if(!tab){
+      if(!moves.state)lifts.update(dt)
+      if(moves.state!=='vault'){doors.update(dt);school.update(dt)}
+    }
     if(air&&!tab){
       const dx=key('KeyD')-key('KeyA')+stick[0],dz=key('KeyW')-key('KeyS')+stick[1]
       focus.x=clamp(focus.x+dt*radius*.38*(dx*cos(orbitAngle)+dz*sin(orbitAngle)),-139,160)
@@ -394,26 +479,38 @@ function start(){
     if(!tab&&!lifts.riding&&!air){
       orbit((key('ArrowRight')-key('ArrowLeft'))*dt*2.02,(key('ArrowDown')-key('ArrowUp'))*dt*1.52)
       let X=key('KeyD')-key('KeyA')+stick[0],Z=key('KeyW')-key('KeyS')+stick[1]
-      const spd=(keys.ShiftLeft||keys.ShiftRight?7.8:3.3)/Math.max(1,Math.hypot(X,Z)),k=1-Math.exp(-dt*21)
+      const spd=(keys.ShiftLeft||keys.ShiftRight?7.8:3.3)/Math.max(1,Math.hypot(X,Z)),k=1-Math.exp(-dt*(moves.state==='jump'?(X||Z?5.8:1.55):21))
       fx+=((sin(yaw)*Z+cos(yaw)*X)*spd-fx)*k;fz+=((sin(yaw)*X-cos(yaw)*Z)*spd-fz)*k
-      const n=Math.ceil(Math.hypot(fx,fz)*dt/.09),x=p.x,z=p.z
-      if(!interaction.seat&&Math.hypot(fx,fz)>.007)for(let i=0;i<n;i++)mv.step(dt*fx/n,dt*fz/n)
+      const x=p.x,z=p.z,prior=moves.state
+      if(!interaction.seat&&!cats.active)moves.move(dt,fx,fz)
+      if(prior&&!moves.state){walkingSound.step();stepTime=0}
       let speed=Math.hypot(p.x-x,p.z-z)/dt
-      if(speed>.01){
-        if(first&&cam.zoom>1)lens(Math.max(1,cam.zoom-dt*5.4))
+      if(speed>.01&&prior!=='vault'){
+        if(first&&cam.zoom!==1)lens(cam.zoom+clamp(1-cam.zoom,-dt*5.4,dt*5.4))
         const r=avatar.root.rotation.y,d=Math.atan2(-fx,-fz)-r
         avatar.root.rotation.y+=Math.atan2(sin(d),cos(d))*(1-Math.exp(-dt*19))
-        stepTime+=speed*dt
+        if(!moves.state)stepTime+=speed*dt
         if(stepTime>(speed>4?1.92:1.21)){stepTime=0;walkingSound.step()}
       }
-      avatar.update(dt,speed,t,interaction.seat ? .47 : 0)
+      avatar.update(dt,speed,t,interaction.seat ? .47 : 0,moves.pose)
       if(t-areaTime>.08||!frames){updateArea();areaTime=t}
     }
     if(lifts.riding&&t-areaTime>.09){updateArea();areaTime=t}
     avatar.root.position.copy(p)
-    shadow.position.set(p.x,p.y+.037,p.z)
+    shadow.position.set(p.x,moves.floor+.037,p.z)
+    shadow.material.opacity=.68/(1+Math.max(0,p.y-moves.floor)*1.7)
     cam.position.copy(p);cam.position.y+=interaction.seat?1.18:first?1.573:1.57
-    if(first&&!air&&p.y<.15)cam.position.y-=.942*clamp((.94-Math.hypot(p.x-92.35,p.z-25.18))/.8,0,1)*clamp((cam.zoom-1)/.85,0,1)
+    cam.position.y-=moves.pose.dip
+    if(first&&!air&&!cats.focus&&p.y<.15&&cam.zoom!==1)cam.position.y-=.942*clamp((.94-Math.hypot(p.x-92.35,p.z-25.18))/.8,0,1)
+    // Standing at the low parapet, lean forward for a view of the pool.
+    // Fade the offset on approach and when turning back toward the corridor.
+    if(first&&!air&&p.y>3.96&&pitch>.25&&Math.abs(p.x)>32.9&&Math.abs(p.x)<33.68&&Math.abs(p.z)<6.8){
+      const s=Math.sign(p.x)
+      const lean=clamp((pitch-.25)*3.75,0,1)*clamp((33.65-Math.abs(p.x))*1.85,0,1)
+        *clamp((-s*sin(yaw)-.8)*6,0,1)*clamp((6.8-Math.abs(p.z))*.87,0,1)
+      cam.position.x-=s*.47*lean
+      cam.position.y+=.105*lean
+    }
     // Guide the head over the locker top only while looking straight down at a well.
     // Feet remain on the walkway. Keep all other collision and camera limits unchanged.
     if(first&&!air&&p.y>3.96&&pitch>.24&&Math.abs(p.x)>32&&Math.abs(p.x)<35.3){
@@ -440,6 +537,17 @@ function start(){
       cam.position.set(-radius*sin(orbitAngle)*cos(elevation),Math.max(29,radius*sin(elevation)),radius*cos(orbitAngle)*cos(elevation)).add(focus)
       cam.lookAt(focus)
     }
+    const ordinaryZoom=cam.zoom
+    const petBlend=cats.frame(cam,first&&!air&&!tab)
+    if(petBlend!=null){
+      avatar.root.visible=shadow.visible=false
+      lens(ordinaryZoom+((cam.aspect<.7?1.23:1.42)-ordinaryZoom)*petBlend)
+    }
+    if(tab==='piano'){
+      avatar.root.visible=shadow.visible=false
+      piano.frame(cam)
+    }
+    party.step(dt,t,now)
     sky.position.copy(cam.position)
     if(Math.hypot(p.x-sun.target.position.x,p.z-sun.target.position.z)>45){
       sun.position.x+=p.x-sun.target.position.x;sun.position.z+=p.z-sun.target.position.z
@@ -448,21 +556,44 @@ function start(){
     const bulletin=Math.floor(t/5)%4
     w.materials['校园视窗'].map.offset.set((bulletin%2)*.5,(bulletin>>1)*.5)
     localLight.position.copy(cam.position);localLight.position.y+=.46
+    tickGymShow(model,cam,t,renderer)
     students.tick(dt,cam,night,show)
     water.tick(dt);shop.tick(dt)
     interaction.marker(cam)
-    office.tick(dt,cam,!air&&!tab&&!interaction.partner,interaction.seat)
-    lightField(night,raining,dusk,t)
-    skyRain(dt,cam,raining,night)
+    loot.markers(cam)
+    office.tick(dt,cam,!air&&!tab,interaction.seat||moves.state)
+    fish(t,cam,night)
+    lightField(clock.night,clock.rain,clock.dusk,t,clock.minute)
+    skyRain(dt,cam,clock.rain>.12,clock.night)
+    cam.updateMatrixWorld()
+    foliage.update(cam,renderer.shadowMap.needsUpdate)
+    planar.update(cam)
     if(!renderer.shadowMap.needsUpdate)culling.clip(cam)
     compose(scene,cam,softShadows)
+    if(petBlend!=null)lens(ordinaryZoom)
     culling.reset()
     frames++
     if(texturesReady&&!$('cover').hidden)$('cover').hidden=true
     requestAnimationFrame(frame)
   }
-  if(location.hash==='#test')window.dev={lightField,water,shop,students,doors,school,interaction,computer,avatar,compose,localLight,T,bays,goRoom,showFloor,roomPoint,approach,p,w,mv,lifts,scene,cam,travel,visit,views,lens,portal,gym,renderer,change,place,model,mode,weather,face:(a,b=.012)=>{yaw=a;pitch=b;distance=zoom;avatar.root.rotation.y=-a},pos:(x,y,z)=>{interaction.end();p.set(x,y,z);reset();updateArea()},hide:()=>$('hud').hidden=true}
+  if(location.hash==='#test')window.dev={planar,sky,foliage,crowd,moves,loot,action,cats,lightField,water,shop,students,doors,school,interaction,computer,avatar,compose,localLight,T,bays,goRoom,showFloor,roomPoint,approach,p,w,mv,lifts,scene,cam,travel,visit,views,lens,portal,gym,renderer,change,place,model,mode,clock,face:(a,b=.012)=>{yaw=a;pitch=b;distance=zoom;avatar.root.rotation.y=-a},pos:(x,y,z)=>{moves.cancel();interaction.end();p.set(x,y,z);reset();updateArea()},hide:()=>$('hud').hidden=true}
   const goToView=()=>{
+    if(!location.hash&&location.pathname.endsWith(encodeURIComponent('·校友廊与看台后梯.html'))){
+      const gate=views.findIndex(v=>v[0]==='校友廊 · 田径场闸门')
+      if(gate>=0)return visit(gate)
+    }
+    if(!location.hash&&location.pathname.endsWith(encodeURIComponent('·小卖部与露天餐区.html'))){
+      const store=views.findIndex(v=>v[0]==='食堂 · 小卖部正面')
+      if(store>=0)return visit(store)
+    }
+    if(!location.hash&&location.pathname.endsWith(encodeURIComponent('·食堂与文艺小广场.html'))){
+      const square=views.findIndex(v=>v[0]==='文艺小广场 · 音乐角')
+      if(square>=0)return visit(square)
+    }
+    if(!location.hash&&location.pathname.endsWith(encodeURIComponent('·青春旋律艺术节.html'))){
+      const stage=views.findIndex(v=>v[0]==='礼堂 · 青春旋律艺术节')
+      if(stage>=0)return visit(stage)
+    }
     if(location.hash==='#office=E5')return travel(14)
     const room=location.hash.match(/^#room=([EW])([2-6])0([1-5])$/)
     if(room)return goRoom(room[1]==='E'?1:-1,Number(room[3])-1,Number(room[2]))
@@ -472,7 +603,7 @@ function start(){
   goToView();addEventListener('hashchange',goToView)
   frame(performance.now())
 }
-function audio(){
+function audio(birds){
   let ac,on=false
   const button=$('sound')
   const update=()=>button.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="'+(on?'M16 8q4 4 0 8m3-11q7 7 0 14':'M16 10l5 5m0-5l-5 5')+'"/></svg>'
@@ -484,7 +615,23 @@ function audio(){
     s.connect(g);g.connect(ac.destination);s.start(t);s.stop(t+length)
   }
   button.onclick=()=>{ac??=new AudioContext();ac.resume();on=!on;update();tone(1140,1710,.25,.022)}
-  setInterval(()=>{if(on&&Math.random()>.25){tone(1840,2750,.19,.015);setTimeout(()=>tone(2490,1720,.27,.011),138)}},4100)
-  update();return {step:()=>tone(128+Math.random()*25,48,.134,.08)}
+  setInterval(()=>{if(on&&birds()&&Math.random()>.25){tone(1840,2750,.19,.015);setTimeout(()=>tone(2490,1720,.27,.011),138)}},4100)
+  function purr(){
+    if(!on||document.hidden)return
+    ac.resume()
+    const t=ac.currentTime,off=t+2.43,g=ac.createGain(),s=ac.createOscillator()
+    const hum=ac.createOscillator(),depth=ac.createGain(),filter=ac.createBiquadFilter()
+    s.type='triangle';s.frequency.setValueAtTime(91,t);s.frequency.linearRampToValueAtTime(76,off)
+    hum.frequency.setValueAtTime(24,t);hum.frequency.linearRampToValueAtTime(27,off)
+    depth.gain.value=.033;g.gain.value=.046
+    hum.connect(depth).connect(g.gain);s.connect(g)
+    filter.type='lowpass';filter.frequency.value=385
+    const fade=ac.createGain()
+    fade.gain.setValueAtTime(0,t);fade.gain.linearRampToValueAtTime(1,t+.44)
+    fade.gain.linearRampToValueAtTime(.55,t+1.2);fade.gain.linearRampToValueAtTime(1,t+1.62);fade.gain.linearRampToValueAtTime(0,off)
+    g.connect(filter).connect(fade).connect(ac.destination)
+    for(const wave of [s,hum]){wave.start(t);wave.stop(off)}
+  }
+  update();return {step:()=>tone(128+Math.random()*25,48,.134,.08),purr}
 }
 try{start()}catch(e){$('status').textContent='校园加载失败，请使用已启用 WebGL 2 的浏览器。'+e.message;console.error(e)}

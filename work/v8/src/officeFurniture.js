@@ -9,99 +9,163 @@ export function eastFurnishings(w,table,desk){
   const b=(x,y,z,W,h,d,c,m='plain')=>w.box(x,y,z,W,h,d,c,0,m)
   const bar=(x,y,z,X,Y,Z,r,c=steel,m='metal')=>w.beam(x,y,z,X,Y,Z,r,c,8,m)
 
-  // Looking in from the entrance, the long white edge runs left to right.
-  // This frame rotates the seats, collisions and small items with the table.
-  w.at(.74,-3.34,H,()=>{
-    panel(w,0,table-.031,0,1.44,.062,2.22,'#fffefb',.117,'paint')
-    panel(w,0,table-.074,0,1.414,.026,2.193,'#e3e7e8',.107,'paint')
-    w.hit(0,table/2,0,1.44,table,2.22)
-    for(const z of [-.736,.736]){
-      b(0,.388,z,.829,.648,.086,'#fbfbf8','paint')
-      b(0,.052,z,.926,.068,.153,'#ccd3d6','paint')
-      for(const k of [-1,1])b(k*.399,.393,z,.063,.644,.105,'#eff2f3','paint')
-    }
-    b(0,.558,0,.106,.22,1.425,'#edf1f2','paint')
-    panel(w,0,table+.001,0,.159,.017,.82,'#c2cace',.031,'paint')
-    panel(w,0,table+.004,0,.133,.02,.778,'#e2e7ea',.02,'paint')
-    for(const k of [-1,1])b(0,table+.014,k*.258,.101,.003,.023,'#87929a')
-    for(const side of [-1,1])for(let i=-1;i<=1;i++){
-      w.at(side,i*.697,-side*H,()=>chair(w,false))
-    }
-    // The near left corner belongs to the removable stack of weekly tests.
-    w.elevate(table,()=>{
-      w.at(.411,.642,-.14,()=>files(w,3,1))
-      w.at(-.394,.524,.14,()=>files(w,2,4))
-      w.at(.394,-.631,-.06,()=>{
-        panel(w,0,.013,0,.257,.026,.334,'#344e60',.021,'fabric')
-        b(.078,.028,0,.013,.006,.326,'#b67c50')
-        bar(-.053,.036,-.093,-.087,.036,.078,.008,ink)
+  // Two banks of three individual school tables. Keep the weekly paper's
+  // old world anchor on the near half of the first table.
+  for(const side of [-1,1])for(let i=0;i<3;i++){
+    const x=.326+.85*i,z=-3.07+side*.374
+    w.at(x,z,0,()=>{
+      panel(w,0,table-.032,0,.846,.064,.743,'#fffdf4',.048,'paint')
+      for(const a of [-1,1])for(const d of [-1,1]){
+        b(a*.366,.398,d*.315,.051,.746,.051,cream,'paint')
+        b(a*.366,.031,d*.315,.054,.032,.054,slate)
+      }
+      w.hit(0,table/2,0,.844,table,.738)
+      b(0,table-.096,0,.763,.07,.623,'#e2dfd6')
+      if(i===1&&side<0)w.elevate(table,()=>{
+        w.at(-.037,.014,-.18,()=>{
+          for(let j=0;j<6;j++)w.box(0,.005+j*.005,0,.217,.005,.294,paper,.032*j)
+          for(let j=0;j<11;j++)w.box(.021,.031,-.092+.017*j,.143-.046*(j%3),.001,.003,slate,.148)
+        })
       })
-      stationery(w,.044,-.764)
-      w.cyl(-.379,.087,-.068,.044,.043,.174,'#76a09d',16,'paint')
-      w.cyl(-.379,.183,-.068,.046,.046,.018,steel,16,'metal')
+      if(i===2||i===1&&side===1)w.elevate(table,()=>w.at(.06,.032,i*.12,()=>files(w,i+1,3+i)))
+      if(i===0&&side<0){
+        w.cyl(.17,table+.066,-.132,.046,.036,.132,'#fff5ce',12)
+        w.sign('茶',.17,table+.075,-.083,.056,.063,'#4d3529')
+        bar(-.228,table+.01,-.085,-.079,table+.01,.024,.008,ink)
+      }
+    })
+    w.at(x+(i===1?-.081:i===0?.087:-.05),-3.07+side*(1.056+.058*i),(side>0?2*H:0)+(i-1)*.09,()=>{
+      if(side<0&&i!==1){
+        b(0,.45,0,.437,.049,.415,'#b8804e','oak')
+        for(const a of [-1,1])for(const d of [-1,1])b(a*.179,d>0?.232:.472,d*.165,.036,d>0?.442:.91,.039,'#996541','oak')
+        b(0,.833,-.176,.423,.197,.035,'#bc834a','oak')
+        w.hit(0,.49,0,.455,.945,.445,0,false);w.seat(0,.476,0,0,'木椅')
+      }else chair(w,false,i===1?'#284a8a':'#b33648')
+    })
+  }
+  // The console and first two computers stay on the left-hand worktop.
+  for(let i=0;i<3;i++)w.at(-1.67,i===0?-1.494:-1.194-i*1.642,H,()=>{
+    const length=i===0?1.038:1.638
+    panel(w,0,desk-.025,0,length,.05,.692,paper,.027,'paint')
+    w.hit(0,desk/2,0,length,desk,.692)
+    b(0,.471,-.276,length-.069,.452,.039,'#becdce')
+    for(const end of [-1,1])b(end*(length/2-.06),.385,0,.041,.734,.611,'#b3c1c4','paint')
+    w.elevate(desk,()=>{
+      if(i<2){
+        w.at(.071,-.042,0,()=>computer(w,i===1))
+        if(!i)stationery(w,-.366,-.113)
+        if(i)w.at(-.534,.128,.12,()=>files(w,2+i,i))
+      }else w.at(-.644,.023,.05,()=>files(w,4,1))
     })
   })
-  // Two rows of three worktops. Each unit is built facing the central aisle.
-  const left=-1.67,right=3.162
-  for(const side of [-1,1])for(let i=0;i<3;i++){
-    w.at(side<0?left:right,-1.194-i*1.642,-side*H,()=>{
-      panel(w,0,desk-.025,0,1.638,.05,.692,'#f4f3ee',.027,'paint')
-      b(0,desk-.059,0,1.612,.018,.663,'#a5b1b5')
-      w.hit(0,desk/2,0,1.638,desk,.692)
-      b(0,.471,-.276,1.569,.452,.039,'#becdce')
-      for(const end of [-1,1])b(end*.759,.385,0,.041,.734,.611,'#b3c1c4','paint')
-      for(const end of side<0?[-1]:[-1,1]){
-        const x=end*.507
-        b(x,.392,.002,.44,.682,.59,'#96a5a8')
-        for(let j=0;j<3;j++){
-          b(x,.18+j*.221,.301,.424,.21,.041,'#d1dfe2','paint')
-          b(x,.224+j*.221,.327,.136,.022,.017,slate)
-          b(x,.224+j*.221,.339,.139,.017,.022,steel,'brushed')
-        }
+  w.at(-1.034,-1.388,-H,()=>chair(w,true))
+  w.at(-1.04,-2.099,-1.49,()=>chair(w,false,'#215fbd'))
+  // Stand-mounted black teaching display, caster wheels, cable and lower shelf.
+  w.at(-.079,-4.965,0,()=>{
+    b(0,1.625,0,2.086,1.244,.109,ink,'paint')
+    b(0,1.631,.06,1.99,1.123,.022,'#18212a','paint')
+    b(.878,1.037,.067,.017,.008,.008,'#ef4144','light')
+    w.sign('seewo',0,1.038,.064,.137,.038,'#b8c1c5')
+    for(const s of [-1,1]){
+      b(.55*s,.639,0,.061,.995,.063,ink)
+      for(const d of [-1,1]){
+        bar(.55*s,.873,0,.59*s,.122,.282*d,.028,ink)
+        bar(.59*s-.023,.063,.26*d,.59*s+.023,.063,.26*d,.057,slate)
       }
-      w.elevate(desk,()=>{
-        if(side<0){
-          if(i<2){
-            w.at(.071,-.042,0,()=>computer(w,i===1))
-            if(i===0)stationery(w,-.476,-.113)
-            else trophy(w,.585,-.156)
-            w.at(-.534,.128,.12,()=>files(w,2+i,i))
-          }else{
-            // Leave the centre of this unit clear for the 5F console.
-            w.at(-.644,.023,.05,()=>files(w,4,1))
-          }
-        }else{
-          if(i===1)printer(w)
-          else w.at(-.326,-.117,0,()=>binders(w,7,i))
-          w.at(.505,.124,.063,()=>files(w,6-i,i+1))
-          w.at(i===1?-.544:.118,i===1?.074:-.026,-.087,()=>files(w,3+i,i))
-        }
-      })
-    })
+    }
+    for(const y of [.132,.869])b(0,y,0,1.277,.046,y<.3?.635:.367,ink)
+    const lead=[[.884,1.03],[.917,.695],[.837,.476],[1.034,.186],[1.375,.047]]
+    for(let j=1;j<lead.length;j++)bar(...lead[j-1],.071,...lead[j],.071,.008,ink)
+    w.hit(0,1.15,0,2.086,2.19,.48,0,false)
+  })
+  b(-.278,2.101,-5.402,3.506,2.114,.024,'#f8f6ef','plaster')
+  // White supply cupboard just inside the door with two tissue packs on top.
+  w.wall(-1.72,1.065,-.59,.548,2.089,.731,paper,0,'paint')
+  for(const j of [-1,1]){
+    b(-1.439,1.064,-.59+j*.177,.019,2.003,.348,cream)
+    bar(-1.411,.927,-.59+j*.053,-1.411,1.096,-.59+j*.053,.012,steel)
+    const y=2.218+.124*j
+    b(-1.71,y+.087,-.62,.315,.223,.438,'#f4f7e3')
+    b(-1.707,y+.081,-.62,.323,.086,.446,'#86b75b')
   }
-  w.at(-1.013,-1.184,-H,()=>chair(w,true))
-  // Dark window grille behind the computers, a hanging vine and a pinboard.
-  b(-1.316,1.728,-5.379,1.267,1.924,.079,ink)
-  b(-1.316,1.728,-5.333,1.186,1.83,.019,'#263a44','glass')
-  for(let d of [-1,1])for(let k=-8;k<=8;k++){
-    const intercept=k*.196,lo=Math.max(-.591,-.909-intercept)
-    const hi=Math.min(.591,.909-intercept)
-    if(lo<hi)bar(-1.316+d*lo,1.728+intercept+lo,-5.317,-1.316+d*hi,1.728+intercept+hi,-5.317,.006,'#59666b')
+  w.tilt(-1.72,2.575,-.634,.128,.104,.192,paper,-.51,.19)
+
+  b(-2.026,2.103,-2.82,.022,2.114,5.1,'#f9f8f4','plaster')
+  b(-1.945,2.712,-1.98,.152,.359,.21,ink)
+  // Blue gathered curtain in the back corner.
+  for(let i=0;i<34;i++)b(1.319+i*.066,2.035,-5.309+.039*Math.sin(i*1.78),.084,2.217,.102,
+    ['#9bb2cb','#a8bed0','#87a1ba','#87a1ba'][i%4],'fabric')
+  b(2.012,desk-.025,-4.97,1.526,.052,.761,paper,'paint')
+  w.hit(2.012,desk*.5,-4.97,1.526,desk,.761)
+  for(const s of [-1,1]){
+    b(2.012+s*.509,.383,-4.97,.422,.758,.646,'#a9c5bf')
+    for(let j=0;j<3;j++){
+      b(2.012+s*.509,.169+j*.226,-4.636,.409,.211,.034,'#bfd8d3')
+      b(2.012+s*.509,.209+j*.226,-4.61,.146,.03,.023,cream)
+    }
   }
-  b(-.422,2.726,-5.274,.271,.197,.232,'#ac7653','paint')
-  b(-.422,2.819,-5.275,.299,.031,.247,'#d89263')
-  bar(-.422,2.821,-5.141,-.438,1.932,-5.118,.007,'#49743a')
-  for(let j=0;j<14;j++)w.bush(-.433+Math.cos(j*1.23)*.063,1.941+j*.071,-5.113,.082,.097,.064,j%3?'#3c773e':'#7b9e46')
-  w.at(1.576,-5.368,0,()=>pinboard(w))
-  for(const side of [-1,1])b(side<0?-2.024:3.512,.088,-2.838,.031,.138,5.14,'#76888d')
-  b(.733,.088,-5.405,5.514,.138,.029,'#76888d')
+  w.elevate(desk,()=>{
+    w.at(1.708,-4.97,-.33,()=>computer(w,false))
+    w.at(2.418,-4.933,0,()=>files(w,3,2))
+    panel(w,2.15,.128,-4.781,.312,.256,.176,'#9b8167',.05,'fabric')
+    for(const s of [-1,1]){
+      const z=-4.781+s*.065
+      bar(2.081,.234,z,2.112,.349,z,.009,ink)
+      bar(2.112,.349,z,2.211,.349,z,.009,ink)
+      bar(2.211,.349,z,2.239,.232,z,.009,ink)
+    }
+  })
+  // Glass-fronted archives, document cases, cardboard boxes and two globes.
+  w.at(3.205,-2.954,-H,()=>{
+    for(let i=-1;i<=1;i++){
+      const x=i*1.066
+      w.wall(x,.904,0,1.061,1.754,.5,'#dedfd8',0,'paint')
+      b(x,1.152,.254,.993,1.156,.013,'#53626a')
+      for(let j=0;j<3;j++){
+        const y=.616+.367*j
+        b(x,y,.297,1,.019,.105,steel)
+        for(let k=0;k<8;k++)b(x-.404+.115*k,y+.162,.287,.096,.294-.014*(k%4),.045,folders[(j+k+1)%6])
+      }
+      for(const s of [-1,1]){
+        b(x+.254*s,1.146,.339,.448,1.069,.01,'#93b4c4','glazing')
+        for(const u of [.017,.496])b(x+s*u,1.146,.346,.033,1.127,.036,steel)
+        bar(x+s*.076,.933,.391,x+s*.076,1.105,.391,.014,steel)
+      }
+      for(let j=0;j<(i===0?4:2);j++){
+        const y=1.907+.258*j
+        b(x,y,0,.832,.247,.484,i===1?'#bd9262':'#b4bfc8',i===1?'plain':'paint')
+        b(x,y,.251,.211,.079,.011,i===1?'#e5ce98':slate)
+        b(x,y,.263,.153,.022,.019,cream)
+      }
+      if(i) {
+        w.ball(x,2.508,0,.211,.211,.211,i===1?'#4e9fc7':'#938564','paint')
+        for(let k=0;k<8;k++)w.ball(x+.164*Math.cos(k*2.4),2.508+.086*Math.sin(k*3),.16*Math.sin(k*2.4),.067,.071,.063,i===1?'#a9bd73':'#695e3d')
+        b(x,2.305,0,.243,.039,.224,ink)
+      }
+    }
+    for(let j=0;j<4;j++){
+      b(1.86,.329+j*.583,0,.477,.575,.491,'#cfa573')
+      b(1.86,.329+j*.583,.251,.093,.571,.009,'#af8555')
+    }
+    w.hit(1.86,1.18,0,.477,2.36,.49)
+  })
+  // Ceiling cassette and recessed light strips.
+  for(const x of [-1.186,.62,2.386])for(const z of [-3.966,-1.046]){
+    b(x,3.148,z,.364,.055,1.047,'#c3c6c2')
+    b(x,3.117,z,.326,.019,1.005,'#fffffd','light')
+  }
+  b(1.565,3.115,-2.39,1.073,.107,1.063,cream)
+  for(let i=-12;i<=12;i++)b(1.565+i*.026,3.055,-2.39,.014,.024,.64,'#8b918c')
+  for(const s of [-1,1]){
+    b(1.565+s*.414,3.054,-2.39,.056,.021,.735,slate)
+    b(1.565,3.054,-2.39+s*.414,.735,.021,.056,slate)
+  }
 }
 
 // All seats look along local +Z, matching the player seating convention.
-function chair(w,swivel){
-  const color=swivel?'#b93243':'#305261'
-  const bar=(x,y,z,X,Y,Z,r,c=ink)=>w.beam(x,y,z,X,Y,Z,r,c,8,'paint')
-  panel(w,0,.45,0,.468,.074,.435,color,.072,'fabric')
+function chair(w,swivel,color='#b83248'){
+  const bar=(x,y,z,X,Y,Z,r,c=swivel?ink:steel)=>w.beam(x,y,z,X,Y,Z,r,c,8,'paint')
+  panel(w,0,.45,0,.468,.074,.435,color==='#215fbd'?color:ink,.072,'fabric')
   panel(w,0,.404,0,.46,.027,.423,ink,.056,'paint')
   w.at(0,-.21,H,()=>{
     panel(w,0,.768,0,.393,.057,.47,ink,.072,'paint',true)
@@ -138,17 +202,6 @@ function files(w,count,style){
   }
 }
 
-function binders(w,n,style){
-  w.box(0,.012,0,n*.069+.045,.024,.275,slate)
-  for(let i=0;i<n;i++){
-    const x=(i-(n-1)/2)*.069,h=.299+i%3*.018
-    w.box(x,.024+h/2,0,.064,h,.248,folders[(i+style)%folders.length],0,'paint')
-    w.box(x,.024+h/2,.126,.041,.151,.006,cream)
-    w.box(x,.231,.13,.031,.014,.004,slate)
-    w.beam(x,.066,.123,x,.066,.13,.012,ink,8)
-  }
-}
-
 function stationery(w,x,z){
   w.cyl(x,.057,z,.048,.042,.114,'#42656b',12,'paint')
   w.cyl(x,.115,z,.042,.042,.004,ink,12)
@@ -173,58 +226,6 @@ function computer(w,on){
   w.beam(.311,.027,.187,.311,.045,.184,.006,steel,8)
 }
 
-function trophy(w,x,z){
-  const gold='#f9cc61'
-  panel(w,x,.027,z,.176,.054,.15,ink,.012,'paint')
-  w.box(x,.027,z+.076,.106,.03,.006,gold,0,'metal')
-  w.cyl(x,.091,z,.031,.067,.079,gold,16,'metal')
-  w.cyl(x,.166,z,.024,.024,.094,gold,16,'metal')
-  w.cyl(x,.264,z,.089,.028,.112,gold,16,'metal')
-  w.ball(x,.363,z,.089,.089,.089,'#ffe38d','metal')
-}
-
-function printer(w){
-  // A recessed output bay, feed tray, scanner lid and side controls.
-  const block=(y,z,W,h,d,c)=>w.box(0,y,z,W,h,d,c,0,'paint')
-  block(.025,0,.522,.05,.463,slate)
-  block(.133,0,.593,.182,.538,'#dee3e4')
-  for(const y of [.087,.174]){
-    block(y,.272,.521,.079,.016,'#f2f5f6')
-    block(y+.016,.281,.19,.021,.004,slate)
-  }
-  block(.307,-.069,.558,.174,.353,ink)
-  for(const d of [-1,1])w.box(d*.265,.302,.176,.052,.175,.178,cream,0,'paint')
-  block(.229,.18,.446,.02,.317,slate)
-  block(.249,.195,.215,.021,.298,paper)
-  block(.407,0,.616,.072,.57,'#eff2f3')
-  block(.446,-.012,.584,.013,.519,slate)
-  panel(w,0,.483,-.018,.595,.064,.512,cream,.028,'paint')
-  block(.55,-.065,.459,.077,.236,'#cbd4d9')
-  block(.581,-.059,.427,.031,.242,slate)
-  w.box(.139,.416,.297,.251,.083,.03,ink)
-  w.box(.087,.416,.314,.117,.056,.005,'#81bac5',0,'light')
-  for(let j=0;j<3;j++)w.beam(.169+j*.036,.416,.309,.169+j*.036,.416,.322,.011,j===2?'#61ca98':steel,10)
-}
-
-function pinboard(w){
-  w.box(0,1.83,0,2.79,1.253,.066,steel,0,'metal')
-  w.box(0,1.83,.037,2.727,1.196,.026,'#376566',0,'fabric')
-  w.sign('年 级 工 作 安 排',0,2.267,.058,1.042,.145,cream)
-  const days=['周一','周二','周三','周四','周五']
-  for(let j=0;j<5;j++){
-    const x=(j-2)*.509
-    w.sign(days[j],x,2.083,.057,.203,.097,cream)
-    for(let k=0;k<2;k++){
-      const y=1.846-k*.331
-      w.box(x,y,.057,.397,.273,.011,(j+k)%3?paper:'#d4e3e7')
-      for(let i=0;i<4;i++)w.box(x-.02,y+.064-i*.042,.064,.255-.019*((i+j)%3),.009,.005,'#93a1aa')
-      w.beam(x,y+.122,.059,x,y+.122,.081,.021,j%2?'#b54844':'#efbc52',10,'paint')
-    }
-  }
-}
-
-// Dedicated fifth-floor PA. Origin sits on the worktop below the centre
-// of the interaction target. Front faces +Z, towards the viewer in the aisle.
 export function broadcastConsole(w){
   const b=(x,y,z,W,h,d,c,m='paint')=>w.box(x,y,z,W,h,d,c,0,m)
   const knob=(x,y,z,r,c)=>w.beam(x,y,z,x,y,z+.024,r,c,14,'paint')

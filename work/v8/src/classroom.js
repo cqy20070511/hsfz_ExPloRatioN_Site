@@ -1,3 +1,4 @@
+import {chairStamp,arcName} from './schoolPrint.js'
 import {cut} from './plan.js'
 import {panel} from './rounded.js'
 import * as T from 'three'
@@ -91,12 +92,7 @@ function prepare(w){
     rect(410,y+1,1024,1,'#ffffffe0')
   }
   c.clearRect(1440,1255,600,268)
-  c.save();c.translate(38,0)
-  for(let i=0;i<17;i++){
-    const a='HUA SHI FU ZHONG'[i]
-    if(a)text(a,1454+i*35,1384+56*((i-7.5)/7.5)**2,46,'#fffffa','Georgia,serif')
-  }
-  c.restore()
+  arcName(c,1445,1273,592,221)
   // The spare strip in this atlas fits all book covers, pressed vents,
   // the cup wrap, and a paper-edge texture, even at a desk's eye distance.
   for(let i=0;i<covers.length;i++){
@@ -137,12 +133,9 @@ function prepare(w){
     rect(0,y,1024,32,j%2?'#f8f2e3':'#f6f2eb')
     for(let x=0;x<1024;x+=84)for(let k=0;k<10;k++)rect(x,y+3+rand()*25,84+rand()*106,.8,'#8f846974')
   }
-  c.save();c.translate(1105,1882)
-  shape('M20 43Q90 154 194 79Q175 140 104 133Q49 128 20 43Z','#321d16')
-  shape('M33 24L114 87L87 90L35 61ZM63 19L137 74L111 76L66 49Z','#321d16')
-  shape('M104 28Q134 53 191 38Q181 57 148 59L146 82L136 83Q132 58 104 28Z','#321d16')
-  text('华南师范大学附属中学',212,108,66,'#331e18')
-  c.restore()
+  // Clip overhanging page-grain strokes out of the transparent ink tile.
+  c.clearRect(1084,1882,957,165)
+  chairStamp(c)
   rect(593,1843,222,138,'#c9c8bf')
   rect(601,1850,206,36,'#213b56')
   text('固定资产标签',622,1876,22,'#f4f4f0')
@@ -401,12 +394,10 @@ export function afterSchool(w,Y,front){
       panel(w,0,base+.805,0,.366,.035,.411,wood,.031)
       box(0,.826,0,.354,.009,.395,edge)
       box(0,.842,0,.274,.024,.282,'#cdd4d1')
-      panel(w,.218,base+.529,0,.179,.034,.413,wood,.023,'oak',true)
+      woodBack(w,.218,base+.529,0,wood,true)
       for(let s of [-1,1]){
         box(0,.856,s*.148,.324,.032,.034,enamel)
-        rod(.162,.856,s*.148,.204,.762,s*.157,.017)
-        rod(.204,.762,s*.157,.242,.469,s*.157,.017)
-        for(let h of [.481,.575])rod(.233,h,s*.152,.247,h,s*.152,.009,grey)
+        rod(.147,.856,s*.148,.216,.853,s*.201,.016)
         for(let t of [-1,1]){
           const u=.137*t,v=.147*s,a=.179*t,b=.171*s
           rod(u,.851,v,a,1.249,b,.0177)
@@ -450,7 +441,7 @@ function coat(w,x,y,z,id){
     geo.setAttribute('position',new T.Float32BufferAttribute(p,3));geo.setIndex(idx);geo.computeVertexNormals()
     return geo
   })
-  const blue=id%2?'#124d9e':'#134893'
+  const blue=id%2?'#234983':'#223e77'
   w.add(g,x+.69,y,z,1,1,1,blue,0,'fabric')
   patch(w,x+.778,y+.828,z,.338,.105,1440,1255,600,268,0,pi/2)
   // Fold the sleeve over the seat's upper corner, then let it taper
@@ -458,7 +449,7 @@ function coat(w,x,y,z,id){
   for(let s of [-1,1]){
     const curve=[[.898,.183,.027],[.85,.216,.069],[.801,.239,.071],[.742,.249,.067],[.686,.251,.066],
       [.628,.254,.058],[.602,.252,.065],[.532,.246,.056],[.444,.225,.049],[.403,.22,.042]]
-    for(const [first,last,colour] of [[0,2,blue],[2,3,paper],[3,4,'#28825c'],[4,9,blue]]){
+    for(const [first,last,colour] of [[0,2,blue],[2,3,'#177850'],[3,4,paper],[4,9,blue]]){
       const sleeve=cached('sleeve'+s+'/'+first,()=>{
         const p=[],idx=[],n=8
         for(let j=first;j<=last;j++)for(let i=0;i<n;i++){
@@ -511,10 +502,87 @@ function flask(w,x,y,z,id){
   }
 }
 
+// The pupil faces -X. Stand the reference books at the far corner so the
+// centre of the writing surface stays free for the moving hands and notebook.
+function fileRack(w,x,Y,z,id,rich){
+  const n=rich?7+id%2:6,wid=.168/n
+  w.at(x,z,.038*sin(id*2.6),()=>{
+    w.box(0,Y+.004,0,.181,.007,.19,'#677788',0,'paint')
+    for(const s of [-1,1])w.box(-.044,Y+.059,s*.091,.088,.117,.005,'#667588')
+    for(let j=0;j<n;j++){
+      const b=(id*3+j*4)%7,v=wid*(j+.5-n*.5),h=.207+.013*(b%5)+(j<2?.042:0)
+      const u=.009*sin(11*j+id),k=j%4===0?'#ece3cb':covers[b],d=.161+.013*(j%3)
+      w.box(u,Y+.008+h/2,v,d,h,wid-.001,j===n-1||j===0?k:paper)
+      w.box(u+d*.5,Y+.008+h/2,v,.011,h+.004,wid,k)
+      if(rich||j%2)w.box(u+d*.5+.006,Y+.075+.02*(id%2),v,.003,.022,wid*.87,j%4?ivory:'#385277')
+      if(rich){
+        w.box(u+d*.5+.006,Y+h-.046,v,.003,.051,wid*.44,j%4?'#e5e7db':'#333d50')
+        if(j===0||j===n-1){
+          const dir=j===0?-1:1
+          patch(w,u,Y+.008+h/2,v+dir*wid*.51,d,h,568+b*210,1540,206,290,0,dir<0?pi:0)
+        }
+        if(j===1||j===4)w.box(u-.029,Y+h+.024,v,.038,.034,.003,j===1?'#efae86':'#ffe794')
+      }
+    }
+  })
+}
+function papers(w,x,Y,z,id){
+  for(let i=0;i<4;i++){
+    const a=.096*sin(i*2+id),c=i===1?covers[id%7]:i===2?'#d6d8cf':ivory
+    w.box(x+.011*cos(i),Y+.007+i*.014,z,.26,.013,.172,c,a)
+  }
+  patch(w,x,Y+.057,z,.168,.26,1028+(id%2)*340,548,335,520,-pi/2,pi/2+.096*sin(id+6))
+  w.box(x-.083,Y+.065,z+.083,.034,.021,.012,graphite)
+  w.box(x-.083,Y+.076,z+.073,.019,.009,.019,grey,0,'steel')
+}
+function notes(w,x,y,z,id,mode){
+  const side=id%2?-1:1
+  // Uneven edges of loose worksheets and stitched books in the open cubby.
+  const offset=.143*side,c=covers[(id+2)%7]
+  w.box(x+.245,y+.649,z+offset,.029,.042,.278,ivory)
+  w.box(x+.249,y+.672,z+offset,.034,.012,.283,c)
+  w.box(x+.247,y+.69,z+offset*.831,.051,.024,.242,id%3?'#f1e8d3':'#acc1ca')
+  if(mode){
+    w.box(x+.246,y+.638,z-offset,.041,.024,.196,covers[id%7])
+    w.box(x+.251,y+.664,z-offset,.046,.029,.21,ivory)
+    w.box(x+.248,y+.683,z-offset,.035,.012,.215,grey)
+  }
+  const stand=mode?id%5===0||id%4===3||id%6===2:id%5===0||id%8===2
+  if(stand)fileRack(w,x-.125,y+.79,z+(mode?-.279*side:.275),id,mode)
+  else if(mode&&id%3===0)papers(w,x-.072,y+.79,z-.274*side,id)
+  if((id%6===2||id%7===0)&&mode){
+    const u=x+.159,v=z-.317*side
+    w.cyl(u,y+.851,v,.044,.036,.124,'#b39a76',9)
+    w.cyl(u,y+.914,v,.038,.038,.004,'#574936',9)
+    for(let j=0;j<6;j++)w.beam(u,y+.879,v,u+.047*cos(j),y+.988+j%3*.018,v+.048*sin(j),.006,covers[j],6)
+  }
+  return stand||!!mode&&id%3===0
+}
+
+// The outer (+X) face carries the dark-green imprint. The inverted 404
+// chairs keep the same rear face, turned through 180 degrees in its plane.
+export function woodBack(w,x,y,z,wood,inverted=false){
+  const sign=inverted?-1:1
+  panel(w,x,y,z,.204,.026,.406,wood,.027,'oak',true)
+  const stamp=inverted?cached('invertedMark',()=>plane.clone().rotateZ(pi)):plane
+  patch(w,x+.0138,y-.018*sign,z,.286,.050,1101,1887,902,152,0,pi/2,stamp)
+  const cap=cached('chairPin',()=>new T.CircleGeometry(.0062,8))
+  for(const s of [-1,1]){
+    const u=z+.201*s
+    // Powder-coated rectangular steel rails with a folded, two-screw tab.
+    w.box(x+.001,y-.198*sign,u,.035,.536,.025,'#eee9da',0,'paint')
+    w.box(x+.001,y+.0704*sign,u,.029,.0014,.019,'#736e60',0,'paint')
+    w.box(x+.015,y-.014*sign,z+.179*s,.003,.132,.026,'#f0ebdc',0,'paint')
+    for(const t of [-1,1]){
+      w.add(cap,x+.0173,y-.014*sign+t*.049,z+.175*s,1,1,1,'#50473d',pi/2,'steel')
+    }
+  }
+}
+
 export function supplies(w,x,y,z,id,mode){
+  const filed=notes(w,x,y,z,id,mode)
   const c=covers[id%7],side=id%2?-1:1
   if(mode){
-    const rivet=cached('rivet',()=>new T.CircleGeometry(.009,8))
     contact(w,x+.13,y,z,1.26,1.104)
     for(let s of [-1,1]){
       contact(w,x,y,z+.297*s,.573,.139,1)
@@ -522,10 +590,8 @@ export function supplies(w,x,y,z,id,mode){
       for(let t of [-1,1]){
         w.box(x+t*.186,y+.036,z+.297*s,.074,.069,.057,graphite,0,'rubber')
         w.box(x+.402+t*.155,y+.035,z+.16*s,.063,.068,.05,graphite,0,'rubber')
-        w.add(rivet,x+.574,y+.784+.064*t,z+.16*s,1,1,1,'#bdbbb1',pi/2,'steel')
       }
       w.box(x,y+.431,z+.297*s,.065,.216,.061,'#e5e1d8',0,'paint')
-      w.box(x+.538,y+.415,z+.173*s,.031,.371,.032,'#cccbbf',0,'paint')
       w.box(x+.224,y+.748,z+s*.289,.044,.022,.071,'#704529',0,'wood')
       patch(w,x+.15,y+.62,z+s*.356,.088,.052,593,1843,222,138,0,s>0?0:pi)
     }
@@ -533,8 +599,7 @@ export function supplies(w,x,y,z,id,mode){
     // for individual holes. This leaves room for real hardware elsewhere.
     w.box(x-.193,y+.363,z,.027,.271,.614,'#d5d1bd',0,'paint')
     patch(w,x-.208,y+.37,z,.6,.234,0,1540,558,218,0,-pi/2)
-    w.box(x+.539,y+.354,z,.026,.173,.299,'#e5e0d2',0,'paint')
-    patch(w,x+.574,y+.78,z,.276,.049,1105,1882,905,153,0,pi/2)
+    w.box(x+.539,y+.354,z,.026,.164,.36,'#e5e0d2',0,'paint')
     if(id%5===1||id%7===0)coat(w,x-.169,y,z,id)
     else if(id%5===3)bag(w,x-.213,y,z)
     if(id%4===1){
@@ -546,7 +611,7 @@ export function supplies(w,x,y,z,id,mode){
     if(id%8===3)return
     // A5 stacks at either rear corner leave the middle clear for the
     // animated notebook and the forearms of the student writing at it.
-    const count=id%5===0?5:id%3
+    const count=filed?0:id%7===1?6:id%3+1
     let H=y+.789
     for(let k=0;k<count;k++){
       const a=.095*sin(id*3.2+k*2),book=(id+k)%7,t=.016+.004*(book%4)
@@ -573,10 +638,11 @@ export function supplies(w,x,y,z,id,mode){
     }
     if(id%3!==1)flask(w,x-.126,y+.789,z+.283*side,id)
   }else{
+    if(id%11===1)coat(w,x-.169,y,z,id)
     if(id%6===2){
       w.cyl(x-.074,y+.904,z-.293,.042,.043,.224,'#49888e',6)
       w.cyl(x-.074,y+1.027,z-.293,.043,.043,.044,ivory,6)
     }
-    if(id%3===0)patch(w,x+.023,y+.792,z+.222,.227,.316,1028,548,335,520,-pi/2,pi/2)
+    if(!filed&&id%3===1)patch(w,x+.023,y+.792,z+.222,.227,.316,1028,548,335,520,-pi/2,pi/2)
   }
 }

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {terraceTaps,terraceTapPoint} from './diningPlan.js'
 import {rise} from './plan.js'
 
 // The south landing uses a mirrored quarter turn (southCourt.js).
@@ -14,7 +15,13 @@ export function campusWater(scene,p,toast){
     }
   }
 
-  // All ninety outlets share one cup and one set of effects. The local
+  // The dispenser below the dining room windows faces north, away from the wall.
+  for(const [i,a] of terraceTaps.entries()){
+    const [x,z]=terraceTapPoint(a)
+    const kind=i===3?'热水':'常温'
+    taps.push({point:new T.Vector3(x,1.226,z),terrace:true,y:.069,kind,text:'接水 · '+kind})
+  }
+  // All outlets share one cup and one set of effects. The local
   // origin is the tray under the active outlet, +X points into the aisle.
   const rig=new T.Group(),cup=new T.Group()
   rig.name='饮水机 · 接水';rig.visible=false;scene.add(rig);rig.add(cup)
@@ -59,7 +66,7 @@ export function campusWater(scene,p,toast){
 
   let active=null,elapsed=0
   const distance2=t=>(p.x-t.point.x)**2+(p.z-t.point.z)**2
-  const inFront=t=>Math.abs(p.y-t.y)<.31&&t.s*(p.x-t.point.x)<-.22
+  const inFront=t=>Math.abs(p.y-t.y)<.31&&(t.terrace?p.z-t.point.z:t.s*(p.x-t.point.x))<-.22
   function nearby(){
     if(active&&inFront(active)&&distance2(active)<2.1**2)return active
     let best=1.75**2,nearest=null
@@ -79,7 +86,7 @@ export function campusWater(scene,p,toast){
     if(!tap||tap!==nearby())return
     active=tap;active.text='收起水杯'
     rig.position.copy(tap.point);rig.position.y-=.224
-    rig.rotation.y=tap.s>0?Math.PI:0
+    rig.rotation.y=tap.terrace?Math.PI/2:tap.s>0?Math.PI:0
     rig.visible=true;tick(0)
   }
   const clamp=t=>Math.max(0,Math.min(1,t))

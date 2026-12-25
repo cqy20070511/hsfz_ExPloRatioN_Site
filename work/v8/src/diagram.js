@@ -1,6 +1,5 @@
 import {classPlate} from './classPlates.js'
-import {courtEdge} from './southCourt.js'
-import {terrace,cut,halfDoor,along,roomPoint,roomAt,bays,aperture,approach,northLanding,approachSlab,classroomSlab} from './plan.js'
+import {courtEdge,terrace,cut,halfDoor,along,roomPoint,roomAt,bays,aperture,approach,northLanding,approachSlab,classroomSlab} from './plan.js'
 
 // Everything except the labels and legend is drawn in the same X/Z plane as movement.
 export function diagram(canvas,fl,p,yaw=0){
@@ -87,8 +86,14 @@ export function diagram(canvas,fl,p,yaw=0){
     text(east?'致 知 楼':'修 业 楼',s*36,-36.2,2.65,ink,700)
     text(east?'东':'西',s*45.16,-36.23,1.65,muted)
     rect(s*34.5,-27.98,4.18,12,hall,line,.11)
-    rect(s*28.98,-26.52,6.86,9,'#d5e5ed','#779eaa',.2)
-    text('卫生间',s*28.93,-26.6,1.75,'#375c68')
+    if(!upper){
+      rect(s*26.82,-26.5,2.66,9,hall,line,.11)
+      for(const z of [-30.57,-26.43,-22.29])dot(s*25.83,z,.36,'#658b7b')
+      arrow(s*26.94,-29.04,s*26.94,-33.9,jade,.24)
+      arrow(s*34.43,-30.08,s*34.43,-34.13,jade,.24)
+    }
+    rect(s*(upper?28.98:30.26),-26.52,upper?6.86:4.29,9,'#d5e5ed','#779eaa',.2)
+    text('卫生间',s*(upper?28.93:30.24),-26.6,upper?1.75:1.22,'#375c68')
     path([[s*32.4,-25.65],[s*32.4,-23.72]],well,.45)
     if(fl===6)rect(s*34.5,-33.42,3.82,.64,blue)
     const base=[[28.16,30.51],[36.6,30.51],[36.6,41],[32.2,41],[32.2,39.86],[26.5,39.86],[26.5,37.48],[28.16,35.09]]
@@ -148,9 +153,11 @@ export function diagram(canvas,fl,p,yaw=0){
       arrow(30.77*s,32.81,33.4*s,32.81,'#228273',.27,.53)
       arrow(33.4*s,32.81,33.4*s,28.5,'#228273',.27,.53)
     }else{
+      poly(courtEdge(s),hall,line,.12)
+      rect(s*39.4,39.59,5.56,5.92,hall,line,.13)
       rect(38.25*s,3,11.5,50,'#dbece2',line,.14)
       for(let z=-22;z<=28;z+=5)for(let x of [33.16,37,42.8]){
-        if(z===-22&&x>34)continue
+        if((z===-22&&x>34)||(x===37&&[-12,-2,13,23].includes(z)))continue
         dot(s*x,z,.438,'#658b7b')
       }
       for(let [x,z] of [[25.1,14.23],[19.9,21.9],[25.98,25.96]])dot(x*s,z,.451,'#89a896')

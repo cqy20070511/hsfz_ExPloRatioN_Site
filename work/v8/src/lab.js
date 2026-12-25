@@ -1,3 +1,5 @@
+import {registerClock} from './wallClocks.js'
+import {observatory} from './observatory.js'
 import * as T from 'three'
 import {panel} from './rounded.js'
 import {lectureHeight} from './lecturePlan.js'
@@ -17,13 +19,13 @@ export function scienceHeight(x,z,prev){
     if(v>=6.03||a<=1.31)return .069+.303*Math.min(1,(v-5.48)/.92,(8.96-v)/1.02)
   }
   if(prev>3.6&&v>Z3&&v<edgeZ+.185&&a<28.1)
-    return floor(clamp(Math.round(prev/F),1,4))
+    return floor(clamp(Math.round(prev/F),1,5))
   if(v<Z0-.09||v>Z3+.09||a>28.12)return null
   let phase=null
   if(a>=X0&&a<=X2&&v<=Z1)phase=.5*clamp((a-X0)/(X1-X0),0,1)
   else if(a>=X1&&a<=X2&&v<=Z2)phase=.5+.5*(v-Z1)/(Z2-Z1)
-  if(phase===null)return floor(clamp(Math.round(prev/F),0,4))
-  const j=clamp(Math.round(prev/F-phase),0,3)
+  if(phase===null)return floor(clamp(Math.round(prev/F),0,5))
+  const j=clamp(Math.round(prev/F-phase),0,4)
   return floor(j)+(floor(j+1)-floor(j))*phase
 }
 function stairs(w,s,j){
@@ -78,10 +80,23 @@ function stairs(w,s,j){
   }
 }
 function windowStrip(w,x,z,Y,width,height=2.25,clear=false){
+  const gallery=clear&&z>0,barred=Y<1&&Math.abs(x)<10
   let n=Math.max(2,Math.round(width/1.175)),t=width/n
   for(let j=0;j<=n;j++){
     w.box(x-width*.5+j*t,Y+2.058,z,.066,height,.157,'#362d27')
-    if(j<n)w.box(x-width*.5+(j+.5)*t,Y+2.058,z-.014,t-.043,height-.03,.031,clear?'#9fd3ed':glass,0,clear?'glazing':'glass')
+    // Centre casement is slid open on the gallery side. Keep the glass,
+    // lintel, posts and masonry solid, including on the upper floors.
+    if(gallery)w.hit(x-width*.5+j*t,Y+2.058,z,.066,height,.157)
+    if(j<n){
+      const X=x-width*.5+(j+.5)*t
+      if(gallery&&!barred&&j===Math.floor(n/2)&&t>.8){
+        w.box(X,Y+2.954,z-.014,t-.043,.396,.031,'#9fd3ed',0,'glazing')
+        w.hit(X,Y+2.94,z,t,.50,.165)
+      }else{
+        w.box(X,Y+2.058,z-.014,t-.043,height-.03,.031,clear?'#9fd3ed':glass,0,clear?'glazing':'glass')
+        if(clear&&z>0)w.hit(X,Y+2.05,z,t,2.286,.166)
+      }
+    }
   }
   for(let y of [2.056-height*.5,2.056+height*.5,2.73])w.box(x,Y+y,z,width,.077,.165,'#322d2e')
 }
@@ -102,10 +117,13 @@ function shell(w,Y,j){
   w.wall(0,Y+1.906,Z0,21.08,3.81,.238,tile,0,'ceramic')
   w.box(0,Y+.61,Z0+.134,21.08,1.21,.059,'#c5d6d1',0,'mosaic')
   w.box(0,Y+.091,Z0+.171,21.08,.173,.051,'#4f5b56')
-  if(j===4)w.wall(0,Y+1.899,Z1+.012,2*X1,3.79,.237,tile,0,'mosaic')
+  if(j===4||!j){
+    w.box(0,Y+2.012,Z0+.149,2.758,.548,.057,'#bead87')
+    w.sign(j?'↖   天文台   ↗':'天文台   ·   沿两侧楼梯上楼',0,Y+2.012,Z0+.183,2.698,.484,'#fff7e2','#18505c')
+  }
   for(let s of [-1,1]){
     w.wall(s*(wide-.066),Y+1.91,-.78,.186,3.821,13.55,tile,0,'ceramic')
-    if(j<4)stairs(w,s,j)
+    stairs(w,s,j)
     if(j){
       for(let i=0;i<=11;i++)w.beam(s*X1,Y,Z1+i*(Z2-Z1)/11,s*X1,Y+.99,Z1+i*(Z2-Z1)/11,.022,rail,6)
       for(let k of [.352,.653,.99])w.beam(s*X1,Y+k,Z1,s*X1,Y+k,Z2,k>.9?.044:.021,k>.9?'#935e41':metal,8)
@@ -132,13 +150,11 @@ function shell(w,Y,j){
       w.box(c,Y+3.472,Z0+.18,span,.143,.174,'#dce6df')
       w.beam(c-span/2+.22,Y+1.251,Z0+.206,c+span/2-.22,Y+1.251,Z0+.206,.029,metal,9,'metal')
     }
-    if(j===4)w.wall(s*X0,Y+1.89,(Z0+Z1)/2,.147,3.78,Z1-Z0,tile)
     // Each opening interrupts both the dark window strip and its collision wall.
     const windows=(l,r)=>{
       const dx=(l+r)*.5*s,d=r-l
       w.wall(dx,Y+.474,5.914,d,.944,.159,tile,0,'ceramic')
       w.wall(dx,Y+3.481,5.914,d,.671,.16,tile,0,'ceramic')
-      w.hit(dx,Y+2.05,5.914,d,2.286,.166)
       windowStrip(w,dx,5.937,Y,d,2.235,true)
       w.box(dx,Y+.931,6.04,d,.077,.194,'#ad8c78',0,'granite')
       w.box(dx,Y+.079,6.028,d,.159,.074,'#77675f')
@@ -147,6 +163,8 @@ function shell(w,Y,j){
     else{
       windows(0,entryX-1.042)
       galleryDoor(w,s*entryX,Y,j,false)
+      w.box(s*5.429,Y+2.509,5.817,2.34,.366,.042,'#224f59')
+      w.sign(s>0?'回中厅上天文台  →':'←  回中厅上天文台',s*5.429,Y+2.507,5.789,2.267,.303,'#fff7dc','#224f59',pi)
       windows(entryX+1.042,labX-1.042)
     }
     for(let [door,bound] of [[labX,21.06-1.042],[21.06,wide]]){
@@ -156,7 +174,7 @@ function shell(w,Y,j){
     for(let x of [10.581,16.391,19.24,24.225,27.846])w.box(x*s,Y+2,5.884,.379,3.993,.488,tile,0,'mosaic')
     for(let x of [3.26,8.946])w.box(x*s,Y+3.556,3.648,1.78,.083,.379,'#fffff1',0,'light')
     if(j<4)w.box(7.43*s,(Y+floor(j+1))/2+3.57,-5.89,1.36,.098,.48,'#fffdf2',0,'light')
-    if(j<4)w.box(4.13*s,Y+3.58,-2.41,2.031,.092,.38,'#fffceb',0,'light')
+    w.box(4.13*s,Y+3.58,-2.41,2.031,.092,.38,'#fffceb',0,'light')
   }
   w.box(0,Y+3.88,5.989,2*wide+.721,.421,.701,trim,0,'ceramic')
 }
@@ -347,11 +365,12 @@ export function laboratory(w){
     entrance(w)
     w.group('格物楼 · 中厅与双向折梯')
     for(let s of [-1,1]){
-      w.hit(s*(X0+X1)/2,8,Z1,X1-X0,16,.099,0,false)
-      w.hit(s*X1,8,(Z1+Z2)/2,.121,16,Z2-Z1,0,false)
-      w.hit(s*X2,8,(Z0+Z2)/2,.121,16,Z2-Z0,0,false)
+      w.hit(s*(X0+X1)/2,10.125,Z1,X1-X0,20.25,.099,0,false)
+      w.hit(s*X1,10.125,(Z1+Z2)/2,.121,20.25,Z2-Z1,0,false)
+      w.hit(s*X2,10.125,(Z0+Z2)/2,.121,20.25,Z2-Z0,0,false)
     }
-    w.box(0,20.24,-.774,56.653,.526,14.35,trim,0,'ceramic')
+    w.group('格物楼 · 天文台与屋顶平台')
+    w.elevate(floor(5),()=>observatory(w,{X0,X1,X2,Z0,Z1,Z2,edgeZ}))
   })
   for(const [bio,floors] of [[false,[1,2,3,4]],[true,[5]]]){
     const name=bio?'格物楼 · 生物实验室':'格物楼 · 化学实验室',first=w.obstacles.length,firstSeat=w.seats.length
@@ -400,6 +419,7 @@ function gallery(w,j){
   // On 2F, the last bays turn towards the covered walk at both ends.
   const railEnd=j===1?25.28:wide
   w.wall(0,Y+.403,edgeZ,2*railEnd,.806,.171,tile,0,'ceramic')
+  w.hit(0,Y+.94,edgeZ,2*railEnd,.31,.086)
   w.box(0,Y+.812,edgeZ,2*railEnd+.069,.071,.247,cap,0,'granite')
   w.box(0,Y+.064,edgeZ-.092,2*railEnd,.125,.071,'#997f72')
   w.beam(-railEnd,Y+1.056,edgeZ,railEnd,Y+1.056,edgeZ,.037,metal,10,'metal')
@@ -440,10 +460,6 @@ function gallery(w,j){
     w.box(x,roof-.601,7.431,1.524,.089,.365,'#b9bbad')
     for(let s of [-1,1])w.box(x,roof-.653,7.431+.084*s,1.405,.048,.094,'#fff5cf',0,'light')
   }
-  if(j===4){
-    w.box(0,roof-.117,7.51,56.261,.42,3.097,trim,0,'ceramic')
-    w.box(0,roof+.088,7.503,56.282,.083,3.215,'#eee9d9')
-  }
   if(j!==3)return
   // A square dark face with white dot indices and independent coloured hands.
   const y=Y+1.727,Z=9.113
@@ -453,10 +469,7 @@ function gallery(w,j){
     const a=i*pi/30,r=i%5===0?.077:.024,x=1.436*Math.sin(a),v=y+1.436*Math.cos(a)
     w.beam(x,v,Z-.019,x,v,Z+.006,r,'#fff8e8',10,'light')
   }
-  for(const [a,r,depth,radius,color] of [[9.67/12, .828,.038,.065,'#4994ff'],[40/60,1.19,.112,.045,'#41e09a'],[16/60,1.334,.167,.024,'#fd3432']]){
-    const u=Math.sin(a*2*pi),v=Math.cos(a*2*pi)
-    w.beam(-.157*u,y-.157*v,Z+depth,r*u,y+r*v,Z+depth,radius,color,8,'light')
-  }
+  registerClock(w,0,y,Z,true)
   w.ball(0,y,Z+.207,.115,.115,.048,'#eed290','metal')
   ;[...'严谨求实'].forEach((ch,i)=>{
     const x=[-8.02,-4.401,4.401,8.02][i]
@@ -509,6 +522,7 @@ function entrance(w){
     // Dark metal window grilles and rainwater downpipes beside the portal.
     for(let t=0;t<1;t++){
       const X=s*(6.572+5.7*t)
+      w.hit(X,2.124,6.128,5.252,2.226,.04)
       for(let i=-12;i<=12;i++)box(X+i*.215,2.124,6.128,.022,2.226,.037,'#423c32')
       for(const y of [1.135,1.619,2.717,3.155])box(X,y,6.128,5.252,.026,.039,dark)
       for(let i=0;i<10;i++){

@@ -1,3 +1,4 @@
+import {registerClock} from './wallClocks.js'
 import * as T from 'three'
 import {panel} from './rounded.js'
 import {contact} from './classroom.js'
@@ -136,13 +137,42 @@ export function mountClassScreen(model){
   model.add(screen)
 }
 
-export function boards(w,Y,variation,signature=false,meeting=false,front=-1){
-  atlas(w)
+function boardTools(w,Y){
   function print(x,y,z,W,H,u,v,du,dv,rz=0,rx=0,geo=plane){
     w.add(geo,x,Y+y,z,W,H,1,'#ffffff',0,name,new T.Quaternion().setFromEuler(new T.Euler(rx,0,rz)),{x:(u+1)/2048,y:1-(v+dv-1)/2048,w:(du-2)/2048,h:(dv-2)/2048})
   }
   function box(x,y,z,W,H,D,col,mat='plain'){w.box(x,Y+y,z,W,H,D,col,0,mat)}
   function dot(x,y,z,r,col,n=10){w.beam(x,Y+y,z,x,Y+y,z+.013,r,col,n)}
+  return {print,box,dot}
+}
+
+// The notice panel sits beside each room's own rear photograph.
+export function noticeBoard(w,Y,x,signature,meeting){
+  const {print,box,dot}=boardTools(w,Y)
+  w.at(x,0,0,()=>{
+    box(0,1.81,.031,.97,1.075,.06,edge)
+    box(0,1.81,.065,.941,1.043,.022,'#fffcf2')
+    if(meeting){
+      w.sign('青 年',-.047,Y+2.092,.106,.598,.232,'#136f4e')
+      w.sign('向 远',.059,Y+1.852,.106,.598,.232,'#136f4e')
+      for(let i=0;i<4;i++)dot(-.391+.069*i,2.265,.089,.021,['#d14336','#3373c0','#739c38','#d59536'][i])
+    }else if(signature){
+      const letters=['100011101111','100010001001','100011001001','111011101111']
+      letters.forEach((s,j)=>[...s].forEach((v,i)=>{
+        if(v==='1')print(-.418+i*.076,2.26-.076*j,.093,.076,.077,[664,1366,1622][(j+2*i)%3],1792,256,256,.05*Math.sin(i+j),-.27)
+      }))
+      const magnets=['100 010 111 111 110','100 101 100 100 101','100 111 111 111 110','100 101 001 100 101','111 101 111 111 101']
+      magnets.forEach((s,j)=>[...s].forEach((v,i)=>{
+        if(v==='1')dot(-.396+.044*i,1.935-.041*j,.106,.019,['#c03860','#105b49','#e69023','#5a3d95','#154288'][(i+j*2)%5])
+      }))
+    }
+    for(let i=0;i<5;i++)print(-.344+i*.174,1.594,.083+.003*i,.187,.304,920,1792,182,256,.052*Math.sin(i))
+  })
+}
+
+export function boards(w,Y,variation,signature=false,meeting=false,front=-1){
+  atlas(w)
+  const {print,box,dot}=boardTools(w,Y)
   w.at(-4.87,-1.84,Math.PI/2,()=>{
     box(0,1.89,.063,5.56,1.74,.155,dark)
     for(let j=0;j<4;j++){
@@ -202,9 +232,11 @@ export function boards(w,Y,variation,signature=false,meeting=false,front=-1){
       box(2.96*s,2.76,.127,.27,.4,.235,dark)
       dot(2.96*s,2.71,.25,.092,'#20242b');dot(2.96*s,2.87,.25,.035,'#545966')
     }
-    w.beam(3.436,Y+2.539,0,3.436,Y+2.539,.088,.218,dark,40)
-    print(3.436,2.539,.095,.412,.412,1110,1792,256,256,0,0,clock)
-    for(let [dx,dy] of [[-.072,.102],[.138,.055]])w.beam(3.436,Y+2.539,.103,3.436+dx,Y+2.539+dy,.103,.008,dark)
+    const cx=-3.396,cy=2.524
+    w.beam(cx,Y+cy,0,cx,Y+cy,.088,.233,'#326295',40,'paint')
+    print(cx,cy,.097,.415,.415,1110,1792,256,256,0,0,clock)
+    registerClock(w,cx,Y+cy,.097)
+    dot(cx,cy,.12,.014,dark,8)
     if(signature){
       box(3.313,1.866,.02,.922,.588,.04,edge)
       print(3.313,1.866,.05,.897,.56,256,1792,408,256)
@@ -265,25 +297,6 @@ export function boards(w,Y,variation,signature=false,meeting=false,front=-1){
       box(-.83,2.721,.209,.18,.2,.14,edge)
       dot(-.83,2.733,.281,.067,dark)
     }
-    w.at(meeting?-3.02:2.083,0,0,()=>{
-      box(0,1.81,.031,.97,1.075,.06,edge)
-      box(0,1.81,.065,.941,1.043,.022,'#fffcf2')
-      if(meeting){
-        w.sign('青 年',-.047,Y+2.092,.106,.598,.232,'#136f4e')
-        w.sign('向 远',.059,Y+1.852,.106,.598,.232,'#136f4e')
-        for(let i=0;i<4;i++)dot(-.391+.069*i,2.265,.089,.021,['#d14336','#3373c0','#739c38','#d59536'][i])
-      }else if(signature){
-        const letters=['100011101111','100010001001','100011001001','111011101111']
-        letters.forEach((s,j)=>[...s].forEach((v,i)=>{
-          if(v==='1')print(-.418+i*.076,2.26-.076*j,.093,.076,.077,[664,1366,1622][(j+2*i)%3],1792,256,256,.05*Math.sin(i+j),-.27)
-        }))
-        const magnets=['100 010 111 111 110','100 101 100 100 101','100 111 111 111 110','100 101 001 100 101','111 101 111 111 101']
-        magnets.forEach((s,j)=>[...s].forEach((v,i)=>{
-          if(v==='1')dot(-.396+.044*i,1.935-.041*j,.106,.019,['#c03860','#105b49','#e69023','#5a3d95','#154288'][(i+j*2)%5])
-        }))
-      }
-      for(let i=0;i<5;i++)print(-.344+i*.174,1.594,.083+.003*i,.187,.304,920,1792,182,256,.052*Math.sin(i))
-    })
     if(signature){
       // A spare desk stays against the wall so the rear aisle remains clear.
       w.hit(-.755,Y+.4,.306,.836,.8,.536)

@@ -1,4 +1,5 @@
 import {panel} from './rounded.js'
+import {hallJunctions} from './hallJunctions.js'
 import {lecture} from './lecture.js'
 import {fitBalconies,doorBlank,installDoors} from './terrace.js'
 import {schoolDoorBlank,installSchoolDoors} from './schoolDoors.js'
@@ -9,13 +10,13 @@ import {bays,withRoom} from './plan.js'
 import {rise} from './plan.js'
 import {wingFloors} from './lightwells.js'
 import {forecourt} from './forecourt.js'
-import {SphereGeometry} from 'three'
 import {offices} from './office.js'
 import {laboratory} from './lab.js'
 import {arcade,balcony,bell,corners,windowsill} from './wing.js'
-import {boards,mountClassScreen,chalkMaterial} from './boards.js'
+import {mountMeetingScreen} from './classMeeting.js'
+import {boards,mountClassScreen,noticeBoard,chalkMaterial} from './boards.js'
 import {roomMedia} from './roomMedia.js'
-import {classroom,supplies,afterSchool} from './classroom.js'
+import {classroom,supplies,afterSchool,woodBack} from './classroom.js'
 import {north} from './north.js'
 import {stairwell} from './stairwell.js'
 import {connections} from './junction.js'
@@ -50,11 +51,13 @@ function seat(w,x,y,z,book,id,mode){
     w.box(x,y+.038,z+.297*s,.43,.05,.05,metal,0,'paint')
     w.box(x+.402,y+.23,z+.16*s,.046,.45,.042,metal,0,'paint')
     w.box(x+.402,y+.035,z+.16*s,.36,.05,.05,metal,0,'paint')
-    w.box(x+.54,y+.58,z+.16*s,.04,.55,.035,metal,0,'paint')
+    w.box(x+.458,y+.417,z+.166*s,.197,.034,.041,metal,0,'paint')
   }
-  panel(w,x+.402,y+.47,z,.366,.057,.414,top,.036)
+  panel(w,x+.402,y+.48,z,.361,.037,.414,top,.026)
+  w.box(x+.402,y+.448,z,.33,.027,.339,metal,0,'paint')
   w.seat(x+.402,y+.4985,z,-pi/2,'课椅')
-  panel(w,x+.54,y+.784,z,.226,.064,.445,w.rand()<.26&&!mode?'#36669d':top,.032,'oak',true)
+  const varnish=w.rand()<.26?'#d99037':top
+  woodBack(w,x+.54,y+.784,z,varnish)
   supplies(w,x,y,z,id,mode)
   if(book&&!mode){
     w.box(x-.03,y+.815,z,.316,.045,.23,w.pick(['#218684','#657ec0','#ff8350','#faf5e7']),.12)
@@ -77,7 +80,10 @@ function room(w,x,title,variation,front){
     fitBalconies(w,Y,front)
     const sx=2.27
     w.wall(0,Y+.51,sx,5.58,1.02,.17,'#f2f4ee',0,'tiles')
-    w.hit(0,Y+1.75,sx,5.58,3.5,.17)
+    // Open corridor panes, each divided by a solid mullion and transom.
+    for(let j=0;j<=7;j++)w.hit(5.57*(j/7-.5),Y+1.93,sx,.065,1.85,.14)
+    w.hit(0,Y+2.93,sx,5.58,1.185,.18)
+    w.hit(0,Y+1.086,sx,5.58,.14,.18)
     panes(w,0,Y+1.93,sx,5.57,1.85,7,true); w.box(0,Y+1.116,sx,5.55,.149,.05,'#b8d2da')
     w.box(0,Y+3.36,sx,10,1,.18,variation%2?'#9cd9ce':'#f5d5a3')
     w.box(0,Y+1.014,sx,5.65,.06,.28,tan)
@@ -138,7 +144,7 @@ function wing(w,side){
     kit('端部课室',[2],side<0?[1,2,3]:[1,2,3,5])
     if(side>0)kit('东505',[2],[4])
     if(side<0)kit('学室',[2],[4,5])
-    roomMedia(w,side,title,F,chalkMaterial)
+    roomMedia(w,side,title,F,chalkMaterial,noticeBoard)
     w.group(main)
 
     wingFloors(w,side)
@@ -188,19 +194,7 @@ function jinde(w){
   })
 }
 function gewu(w){
-  w.group('格物楼 · 钟面与天文台')
   w.at(0,-51,0,()=>{
-    w.at(0,0,0,()=>{
-      let y=4*F
-      w.cyl(0,y+4.79,0,4,4,1.24,'#b4c2c8',40,'metal')
-      w.add(new SphereGeometry(3.58,48,15,0,2*pi,0,pi/2),0,y+5.49,0,1,1,1,'#c4d1d9',0,'metal')
-      for(let i=0;i<24;i++)for(let j=0;j<7;j++){
-        let a=i*pi/12,t=j*pi/14,b=(j+1)*pi/14,r=3.59
-        w.beam(r*sin(a)*cos(t),y+5.49+r*sin(t),r*cos(a)*cos(t),r*sin(a)*cos(b),y+5.49+r*sin(b),r*cos(a)*cos(b),.036,grid,5)
-      }
-      w.cyl(0,y+5.43,0,3.9,3.9,.23,grid,36)
-      // The clock and entrance are built with the open galleries in lab.js.
-    })
     for(let s of [-1,1])w.at(s*39,0,-s*pi/2,()=>{
       lecture(w,s)
       // The removed façade used 14 random pane tints. Keep desk, plant
@@ -210,13 +204,14 @@ function gewu(w){
   })
 }
 export function academic(w){
-  w.copies=[];jinde(w);forecourt(w);gewu(w);wing(w,1);wing(w,-1);connections(w);stairwell(w);north(w);bell(w);offices(w);laboratory(w)
+  w.copies=[];jinde(w);forecourt(w);gewu(w);wing(w,1);wing(w,-1);connections(w);stairwell(w);north(w);bell(w);offices(w);laboratory(w);hallJunctions(w)
   doorBlank(w)
   schoolDoorBlank(w)
   w.expand=model=>{
     installDoors(w,model)
     installSchoolDoors(w,model)
     mountClassScreen(model)
+    mountMeetingScreen(model)
     for(let {name,floors,title,ground} of w.copies){
       let source=model.children.find(el=>el.name===name)
       model.remove(source)

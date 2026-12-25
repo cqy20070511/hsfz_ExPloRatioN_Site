@@ -44,30 +44,24 @@ function papers(scene,avatar,map){
   return {top,hand}
 }
 
-export function officeEvents({scene,avatar,students,p,$,toast,panel}){
+export function officeEvents({scene,avatar,p,$,toast,panel}){
   const scan=sheet('mathWeekly')
   scan.wrapS=scan.wrapT=T.ClampToEdgeWrapping
   const {top,hand}=papers(scene,avatar,scan)
   const paper=new T.Vector3(...eastOffice.paper),radio=new T.Vector3(...eastOffice.radio)
   paper.y+=.056
-  const carry=$('carrySheet'),radioPanel=$('radioPanel'),reader=$('paperReader')
-  const text=$('radioText'),send=$('sendRadio'),notice=$('notice'),remark=$('classRemark')
-  const anchor=new T.Vector3()
-  let pending='',speaker=null,speaking=0,remaining=0,hasPaper=false,room=null
+  const radioPanel=$('radioPanel'),reader=$('paperReader')
+  const text=$('radioText'),send=$('sendRadio'),notice=$('notice')
+  let pending='',remaining=0,hasPaper=false
+  const weekly={name:'数学周练卷',point:paper,mesh:top,read,collect:()=>{hasPaper=true}}
 
   function targets(add){
     if(Math.abs(p.y-16.2)>.21||p.x<36.92||p.z<36.91)return
-    if(!hasPaper&&Math.hypot(p.x-paper.x,p.z-paper.z)<1.87)
-      add('office',paper,paper,'拾取数学周练卷',4)
     if(Math.hypot(p.x-radio.x,p.z-radio.z)<1.62)
       add('office',radio,radio,pending?'修改年级广播':'使用年级广播',4)
   }
   function use(target){
     if(target===radio){panel('radio');return}
-    if(target!==paper||hasPaper)return
-    hasPaper=hand.visible=true
-    top.visible=carry.hidden=false
-    toast('拿到一份数学周练卷')
   }
 
   function validate(){
@@ -84,7 +78,6 @@ export function officeEvents({scene,avatar,students,p,$,toast,panel}){
     toast('广播已发送 · 进教室时播出')
   }
   function read(){if(hasPaper)panel('paper')}
-  carry.onclick=read
   for(const modal of [radioPanel,reader]){
     modal.querySelector('.dismiss').onclick=()=>panel('')
     modal.oncancel=e=>{e.preventDefault();panel('')}
@@ -123,19 +116,12 @@ export function officeEvents({scene,avatar,students,p,$,toast,panel}){
   }
   $('closeNotice').onclick=dismiss
 
-  // Both events can be armed only in the office. Check the player's feet in
-  // room coordinates, past the actual threshold, never the camera or map pin.
   function checkEntry(){
-    if(!pending&&(!hasPaper||speaker))return
+    if(!pending)return
     const level=Math.round(p.y/4.05)
     if(level<1||level>5||Math.abs(p.y-level*4.05-rise)>.24)return
     const i=roomAt(p.x,p.z,.19)
     if(i<0||balconyAt(p.x,p.z))return
-    if(hasPaper&&!speaker){
-      room={s:Math.sign(p.x),i,level}
-      speaker=students.gather(room.s,i,level+1,p)
-      speaking=0
-    }
     if(pending&&level>=3){
       // User text is displayed locally and is never interpreted as markup.
       $('noticeText').textContent=pending
@@ -149,28 +135,6 @@ export function officeEvents({scene,avatar,students,p,$,toast,panel}){
       remaining-=dt
       if(remaining<=0)dismiss()
     }
-    if(!speaker)return
-    speaking+=dt
-    const a=speaker,g=a.gathering
-    if(!g){
-      speaker=room=null;hasPaper=false
-      remark.hidden=carry.hidden=top.visible=true
-      hand.visible=false
-      return
-    }
-    remark.hidden=!playing||speaking<.45||speaking>5||room.s!==Math.sign(p.x)||
-      room.level!==Math.round(p.y/4.05)||room.i!==roomAt(p.x,p.z)
-    if(remark.hidden)return
-    anchor.set(a.x,a.y+(1.42+.44*g.stand)*a.scale,a.z).project(cam)
-    const x=(1+anchor.x)*innerWidth/2,y=(1-anchor.y)*innerHeight/2-12
-    // Keep the line readable when the speaker is behind the player, close to
-    // the camera or under the broadcast notification on a small phone.
-    const card=notice.hidden?null:notice.getBoundingClientRect()
-    const anchored=anchor.z<=1&&anchor.z>=-1&&x>104&&x<innerWidth-104&&y>125&&y<innerHeight-90&&
-        (!card||x<card.left-94||y>card.bottom+58||y<card.top-8)
-    const sx=anchored?x:innerWidth/2,sy=anchored?y:innerHeight*.65
-    remark.dataset.anchor=String(anchored)
-    remark.style.transform='translate('+Math.round(sx)+'px,'+Math.round(sy)+'px) translate(-50%,-100%)'
   }
-  return {targets,use,read,show,close,key,checkEntry,tick}
+  return {weekly,targets,use,read,show,close,key,checkEntry,tick}
 }

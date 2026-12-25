@@ -1,9 +1,10 @@
 import * as T from 'three'
+import {jindeHeight} from './plan.js'
+import {printSheet} from './schoolPrint.js'
 import {fabricMaps,fabricShader} from './fabric.js'
 import {student,joints} from './students.js'
 import {bakeClips} from './studentMotion.js'
 import {schoolDay} from './studentWorld.js'
-import {classroomReaction,gatherPose} from './studentGather.js'
 
 export function studentGeometry(m){
  const g=new T.BufferGeometry()
@@ -35,8 +36,10 @@ function crowdLighting(lightField){
     const neutral=new T.Data3DTexture(new Uint8Array([255,0]),1,1,1)
     neutral.format=T.RGFormat;neutral.needsUpdate=true;volume={value:neutral}
   }
+  const printMap=typeof document==='undefined'?null:new T.CanvasTexture(printSheet())
+  if(printMap){printMap.colorSpace=T.SRGBColorSpace;printMap.anisotropy=8}
   return {
-    ...fabricMaps(),dayVolume:volume,
+    ...fabricMaps(),inkMap:{value:printMap},dayVolume:volume,
     sunDepth:{value:null},sunMatrix:{value:new T.Matrix4()},depthSize:{value:new T.Vector2()},
     sunTone:{value:new T.Vector3(.91,.84,.78)},skyTone:{value:new T.Vector3(.68,.77,.86)},
     sunDir:{value:new T.Vector3(.54,.74,.52).normalize()},
@@ -71,7 +74,7 @@ void main(){
   float spread=abs(bones[23].y-bones[26].y);
   q.z*=1.+smoothstep(.025,.40,-q.y)*max(0.,(spread-.45)*1.26);
  }
- if(surface>11.5)q.xz+=gesture.xy*(1.-smoothstep(-.088,.064,q.y));
+ if(surface>11.5&&surface<12.5)q.xz+=gesture.xy*(1.-smoothstep(-.088,.064,q.y));
  if(j==2&&surface<2.5)q.y-=gesture.z*(1.-smoothstep(.021,.054,q.y))*smoothstep(.015,.08,q.z);
  vec3 pos=posed(j,vec4(q,1.)),n=posed(j,vec4(normal,0.));
  vec4 fibre=vec4((flow-128.)/127.,0.);
@@ -94,6 +97,7 @@ const fragmentShader=`
 #include <packing>
 ${fabricShader}
 uniform float brightness;
+uniform sampler2D inkMap;
 uniform highp sampler3D dayVolume;
 uniform vec3 sunDir,sunTone,skyTone;
 uniform mat4 sunMatrix;
@@ -123,7 +127,17 @@ void main(){
  float dist=length(wPos-cameraPosition);
  float proximity=1.-smoothstep(2.8,7.,dist);
  vec3 base=paint;
- bool cloth=style>6.5&&style<11.5;
+ if(style>12.5&&style<13.5){
+   vec4 mark=texture2D(inkMap,pattern.xy);
+   if(mark.a<.37)discard;
+   base=mark.rgb;
+ }
+ bool cloth=(style>6.5&&style<11.5)||style>13.5;
+ if(style>13.5){
+   vec2 grid=pattern.xy*vec2(49.,53.);
+   vec2 line=abs(fract(grid+.5)-.5)/max(fwidth(grid),vec2(.018));
+   base*=1.-.49*(1.-smoothstep(.04,.82,min(line.x,line.y)))*proximity;
+ }
  bool skin=style>.5&&style<2.5;
  float rough=0.;
  if(proximity>0.){
@@ -140,7 +154,7 @@ void main(){
      rough=(pore*.35+tone*.1)*proximity;
    }
  }
- vec3 probe=(wPos*vec3(1.,1.,-1.)+vec3(120.,0.,111.))/vec3(308.,26.,210.);
+ vec3 probe=(wPos*vec3(1.,1.,-1.)+vec3(128.,0.,114.))/vec3(319.2,26.,326.4);
  vec2 field=texture(dayVolume,probe).rg;
  float open=field.x;
  float up=sat(.5+.5*n.y);
@@ -160,7 +174,7 @@ void main(){
    c+=light*gloss*pow(facing,27.-rough*16.)+ambient*(.022*rim+.012*up*up);
  }else if(style>2.5&&style<4.5){
    c+=light*.39*pow(facing,142.)+ambient*.049*pow(up,8.);
- }else if((style>4.5&&style<5.5)||style>11.5){
+ }else if((style>4.5&&style<5.5)||(style>11.5&&style<12.5)){
    // Two shifted highlights along the comb direction. The slightly warm
    // secondary reflection breaks up the uniform plastic shine of dark hair.
    vec3 strand=normalize(dir+.0001);
@@ -207,7 +221,6 @@ export function studentRenderer(scene,model,touch,lightField){
    if(fog?.isFogExp2)rig.haze.value.set(fog.color.r,fog.color.g,fog.color.b,fog.density)
  }
  const day=schoolDay(), {actors,nodes}=day
- const reaction=classroomReaction(actors)
  const rooms=model.children.filter(m=>m.name.startsWith('自华园 · ')&&m.name.endsWith(' · 内饰'))
  const models=Array(24)
  function geometry(i){
@@ -230,75 +243,15 @@ export function studentRenderer(scene,model,touch,lightField){
    let m=new T.Mesh(geometry(12),studentMaterial(rig))
    m.frustumCulled=false;m.name='华附 · 学生';scene.add(m);pool.push(m);return m
  }
- for(const a of actors){
-   a.pace=1;a.speedFactor=1;a.restPhase=a.phase;a.blinkPhase=a.phase;a.near=false;a.width=a.to<0||a.act==='run'?0:nodes[a.from].offset[nodes[a.from].links.indexOf(a.to)]
-   a.clip=clips[a.act];a.wait=0;a.face=a.a;a.side=0
+ for(const [id,a] of actors.entries()){
+   a.id=id;a.clip=clips[a.act]
    a.stage=a.act==='lead'||a.act==='sing'
    a.hall=a.stage||a.act==='watch'
    a.ball=a.act==='shoot'||a.act==='pass'||a.act==='guard'
    a.rad=a.act==='shoot'?5.3:a.act==='sleep'?1.5:1.22
    a.range=a.act==='run'?95:a.to>=0?72:a.hall||a.ball?57:a.act==='sleep'?20:25
- }
- const walkers=actors.filter(a=>a.act==='walk'),heads=new Array(nodes.length)
- let recheck=0
- function traffic(dt){
-   recheck-=dt
-   if(recheck>0)return
-   recheck=.125
-   heads.fill(null)
-   for(const a of walkers){a.follow=heads[a.to];heads[a.to]=a}
-   for(const a of walkers){
-     a.pace=1
-     const dst=nodes[a.to],dist=(a.x-dst.x)**2+(a.z-dst.z)**2
-     for(let b=heads[a.to];b;b=b.follow){
-       if(b.from!==a.from||b===a)continue
-       const gap=(b.x-a.x)**2+(b.z-a.z)**2
-       if(gap<1.72&&dist>(b.x-dst.x)**2+(b.z-dst.z)**2)
-         a.pace=Math.min(a.pace,Math.max(0,(Math.sqrt(gap)-.65)*1.64))
-     }
-   }
- }
- function step(a,dt){
-   a.speedFactor+=((a.wait>0||a.partner?0:a.pace)-a.speedFactor)*Math.min(1,10*dt)
-   if(a.to<0){
-     a.phase=(a.phase+dt*a.rate/a.clip.duration)%1
-     if(a.gathering)return
-     if(a.partner||a.a!==a.face){
-       const delta=a.partner?Math.atan2(a.partner.x-a.x,a.partner.z-a.z)-a.face:0
-       const target=a.face+T.MathUtils.clamp(Math.atan2(Math.sin(delta),Math.cos(delta)),-.21,.21)
-       a.a=Math.abs(target-a.a)<.001?target:T.MathUtils.lerp(a.a,target,Math.min(1,7*dt))
-     }
-     return
-   }
-   const lastX=a.x,lastZ=a.z
-   a.restPhase=(a.restPhase+dt/4.2)%1
-   a.blinkPhase=(a.blinkPhase+dt/(3.04+.185*a.look))%1
-   a.wait=Math.max(0,a.wait-dt)
-   let dst=nodes[a.to],dx=dst.x-a.x,dy=dst.y-a.y,dz=dst.z-a.z
-   let d=Math.sqrt(dx*dx+dy*dy+dz*dz)
-   if(a.wait<=0&&!a.partner){
-     if(d<=a.speed*dt*a.speedFactor){
-       a.x=dst.x;a.y=dst.y;a.z=dst.z
-       let prev=a.from,opts=dst.links
-       let next=opts[0]
-       if(a.home>=0)next=prev
-       else if(opts.length>1){do next=opts[Math.floor(Math.random()*opts.length)];while(next===prev)}
-       if(a.act==='walk'&&(next===prev||Math.random()<.09))a.wait=.38+Math.random()*1.94
-       a.from=a.to;a.to=next;a.pace=1;a.width=a.act==='run'?0:dst.offset[opts.indexOf(next)]
-       a.face=Math.atan2(nodes[next].x-a.x,nodes[next].z-a.z)
-     }else{
-       const f=dt*a.speed*a.speedFactor/d
-       a.x+=dx*f;a.y+=dy*f;a.z+=dz*f
-     }
-   }
-   const ds=Math.hypot(a.x-lastX,a.z-lastZ)
-   a.phase=(a.phase+ds/(a.scale*(a.act==='run'?2.43:1.3674)*Math.max(.1,Math.sqrt(a.speedFactor))))%1
-   // Preserve the route and lateral lane offset while turning to greet the player.
-   let r=(a.partner?Math.atan2(a.partner.x-a.x,a.partner.z-a.z):a.face)-a.a
-   a.a+=Math.atan2(Math.sin(r),Math.cos(r))*Math.min(1,dt*(a.act==='run'?16:8))
-   const s=nodes[a.from],e=nodes[a.to]
-   const dist=n=>Math.sqrt((n.x-a.x)**2+(n.y-a.y)**2+(n.z-a.z)**2)
-   a.side=a.width*Math.min(1,1.4*dist(s),1.4*dist(e))
+   a.speedFactor=1;a.restPhase=a.phase;a.blinkPhase=a.phase;a.near=false
+   a.face=a.a;a.side=0;a.px=a.x;a.pz=a.z
  }
  const frustum=new T.Frustum(),vp=new T.Matrix4(),bound=new T.Sphere()
  const rank=(a,b)=>a.priority-b.priority
@@ -309,18 +262,17 @@ export function studentRenderer(scene,model,touch,lightField){
    cam.updateMatrixWorld()
    frustum.setFromProjectionMatrix(vp.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
    pad.count=0
-   traffic(dt)
-   reaction.update(dt)
+
    visible.length=0
    for(const a of actors){
-     step(a,dt)
+     if(a.hidden)continue
      const dy=p.y-a.y
-     if(a.stage&&!show||Math.abs(dy)>(a.to>=0?23:a.hall?12:a.ball?10:2.85))continue
-     const d=(p.x-a.x)**2+(p.z-a.z)**2+dy*dy
-     if(d>a.range*a.range||d-dy*dy<.38&&dy>-.2&&dy<2.1)continue
-     bound.center.set(a.x,a.y+(a.to>=0||a.ball||a.gathering||a.act==='idle'?.89:.35),a.z);bound.radius=a.rad
+     if((show?a.hall||a.atShow:a.stage)||Math.abs(dy)>(a.to>=0?23:a.hall?12:a.ball?10:2.85))continue
+     const d=(p.x-a.px)**2+(p.z-a.pz)**2+dy*dy
+     if(d>a.range*a.range||d-dy*dy<.092&&dy>-.2&&dy<2.1)continue
+     bound.center.set(a.px,a.y+(a.to>=0||a.ball||a.act==='idle'?.89:.35),a.pz);bound.radius=a.rad
      if(!frustum.intersectsSphere(bound))continue
-     a.dist=d;a.priority=(a.gathering?.1:a.stage||a.ball?.19:1)*d
+     a.dist=d;a.priority=(a.stage||a.ball?.19:1)*d
      visible.push(a)
    }
    visible.sort(rank)
@@ -331,18 +283,20 @@ export function studentRenderer(scene,model,touch,lightField){
      a.near=a.dist<(a.near?49:36)&&near<(touch?7:12)
      if(a.near)near++
      m.geometry=geometry(a.look+(a.near?0:12));m.visible=true
-     m.position.set(a.x-a.side*Math.cos(a.face),a.y,a.z+a.side*Math.sin(a.face))
+     // Route nodes straddle the short ramps. Sample the actual foot position
+     // after a pedestrian steps sideways, without changing route distances.
+     const onPorch=a.to>=0&&a.y<.25&&a.pz>37&&a.pz<40.65&&Math.abs(a.px)<30
+     m.position.set(a.px,onPorch?jindeHeight(a.px,a.pz):a.y,a.pz)
      m.rotation.y=a.a;m.scale.setScalar(a.scale)
      u.brightness.value=1
      const tick=a.phase*Math.PI*2,amp=a.to>=0?(a.act==='run'?.041:.024)*a.speedFactor:.004
-     const mouth=a.partner||a.gathering?.speaker ? .0042*Math.sin(21*(a.to<0?a.phase:a.restPhase))**2 : a.stage||a.act==='chat' ? .0036*Math.sin(5*tick+.61*Math.sin(3*tick))**2 : 0
+     const mouth=a.stage||a.act==='chat' ? .0036*Math.sin(5*tick+.61*Math.sin(3*tick))**2 : 0
      u.gesture.value.set(amp*Math.sin(tick-.34),amp*.71*Math.sin(2*tick-1.1),mouth,0)
      const clip=a.clip,at=a.phase*clip.count
      const k=Math.floor(at),f=at-k,i0=k*264,i1=((k+1)%clip.count)*264
      const arr=u.bones.value,src=clip.keys
      for(let j=0;j<264;j++)arr[j]=src[i0+j]+(src[i1+j]-src[i0+j])*f
-     if(a.gathering)gatherPose(a,arr,clips)
-     if(a.to>=0||a.ball||a.stage||a.act==='idle'||a.gathering?.stand>.96){
+     if(a.to>=0||a.ball||a.stage||a.act==='idle'){
        stamp.makeTranslation(m.position.x+Math.cos(a.a)*arr[3],a.y+.016,m.position.z-Math.sin(a.a)*arr[3])
        pad.setMatrixAt(pad.count++,stamp)
      }
@@ -354,36 +308,9 @@ export function studentRenderer(scene,model,touch,lightField){
        const blink=1-.96*Math.pow(Math.max(0,Math.cos(6.283185307*a.blinkPhase)),142)
        for(let row=229;row<240;row+=4)arr[row]*=blink
      }
-     const target=a.partner||a.gathering?.player
-     if(target||a.attention>.001){
-       a.attention=T.MathUtils.lerp(a.attention||0,a.partner?1:a.gathering?.watch||0,Math.min(1,dt*9))
-       if(target){
-         const dx=target.x-m.position.x,dz=target.z-m.position.z
-         const bearing=Math.atan2(dx,dz)-a.a
-         a.turn=T.MathUtils.clamp(Math.atan2(Math.sin(bearing),Math.cos(bearing)),-1,1)
-         a.nod=T.MathUtils.clamp(Math.atan2(a.y+(arr[31]+.1)*a.scale-target.y-1.57,Math.hypot(dx,dz)),-.38,.23)
-       }
-       lookUp(arr,a.turn,a.nod,a.attention)
-     }
    }
    pad.instanceMatrix.needsUpdate=true
    for(let i=count;i<pool.length;i++)pool[i].visible=false
  }
- return {actors,nodes,rooms,pool,visible,tick,gather:reaction.gather}
-}
-
-// Rotate head and blinking eyes about the same neck pivot. The packed clip
-// is shared by many students, so modify only this draw call's bone buffer.
-const gaze=new T.Quaternion(),turn=new T.Euler(),axis=new T.Vector3()
-function lookUp(bones,yaw,pitch,weight){
- const x=bones[27],y=bones[31],z=bones[35]
- const heading=Math.atan2(bones[26],bones[34]),incline=Math.asin(T.MathUtils.clamp(-bones[30],-1,1))
- gaze.setFromEuler(turn.set((pitch-incline)*weight,(yaw-heading)*weight,0,'YXZ'))
- for(const joint of [2,19])for(let c=0;c<4;c++){
-   const i=joint*12+c,shift=c===3
-   axis.set(bones[i],bones[i+4],bones[i+8])
-   if(shift){axis.x-=x;axis.y-=y;axis.z-=z}
-   axis.applyQuaternion(gaze)
-   bones[i]=axis.x+(shift?x:0);bones[i+4]=axis.y+(shift?y:0);bones[i+8]=axis.z+(shift?z:0)
- }
+ return {actors,nodes,rooms,pool,visible,tick}
 }

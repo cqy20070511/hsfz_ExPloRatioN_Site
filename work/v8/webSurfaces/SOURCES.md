@@ -18,6 +18,10 @@
 
 ## 渲染与维护
 
-- 参考 [Epic 的物理材质参数](https://dev.epicgames.com/documentation/en-us/unreal-engine/physically-based-materials-in-unreal-engine) 和[反射环境](https://dev.epicgames.com/documentation/en-us/unreal-engine/reflection-environment?application_version=4.27)。使用 Three.js 的标准材质，并针对本场景加入间接光、局部反射与潮湿度。局部反射使用预计算图集，无法反映移动角色和实时开关门等变化。
-- places.webp 是用本游戏十二个机位离线采集的反射环境。indirect.rg.gz 来自项目已有的校园采光网格，尺寸 440 × 52 × 300，两个通道分别存天空可见度和局部照明。两者均供网页版独立使用。
-- 日常在 work/v8 中运行 `node prepare20.cjs web` 即可，构建和游戏运行都不需要联网。保留 webSurfaces 内的材质文件。重新编译扫描材质可用 `node bakeFinishes.cjs`，需要 FFmpeg，缺源贴图时会通过 curl 下载。需要重新采集场景时，在已有网页版上运行 `node captureCampus.cjs`，再执行网页构建。以上操作均不需要改动 Unity 工程。
+- 材质参考 [Epic 的物理材质参数](https://dev.epicgames.com/documentation/en-us/unreal-engine/physically-based-materials-in-unreal-engine) 和[反射环境](https://dev.epicgames.com/documentation/en-us/unreal-engine/reflection-environment?application_version=4.27)。网页使用 Three.js 标准材质。石材按世界坐标混合两组纹理，雨棚、敞廊和地面积水共用遮雨范围。
+- `src/plantingLayers.js` 根据原有树位生成 4 类树形，分别使用近景和远景几何。主镜头逐树裁剪，更新阴影和离线采样时保留完整树群。草丛按 14 米见方分区，触屏模式降低密度。
+- `places.webp` 来自当前校园的 24 个环境采样点。每格 512 × 512，按 6 列 4 行排布。取样位置见 `src/probeSites.js`，采样顺序与 `src/reflections.js` 的编号对应。区域图集用于窗户、金属、雨中地面和远景，人物与门扇的变化不会实时写入图集。
+- `src/planeReflections.js` 在靠近并看向荷池或洗手间镜面时绘制反射。水面目标最长边 640 像素，静止时可复用至多 66 毫秒，移动视角时立即重画。水面只绘制内院相关建筑和近处人物，洗手间只绘制对应空间和近处人物。触屏设备上的水面用区域图集，镜面最长边 480 像素。
+- `lighting.rgba.gz` 包含 456 × 52 × 408 个采样点。四个通道分别存储天空可见度、灯光间接照明、可见天空方向的 X 和 Z 分量。旧的 `indirect.rg.gz` 不再打入网页。材料、人物和学生着色器共用相同的采样范围。
+
+在 `work/v8` 中运行 `node prepare20.cjs web` 即可使用已有材质与光照生成离线版。

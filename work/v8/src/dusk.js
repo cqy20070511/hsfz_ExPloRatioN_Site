@@ -56,16 +56,28 @@ export const duskSky = `
 
   void main(){
     vec3 n=normalize(v);
-    if(day<.5 && rain<.5 && night<.5){
-      gl_FragColor=vec4(evening(n,normalize(light)),1.);
-      #include <colorspace_fragment>
-      return;
-    }
     float h=max(.0,n.y);float t=pow(h,.62);
     vec3 a=mix(vec3(1.,.715,.47),vec3(.79,.913,1.),day),b=mix(vec3(.27,.366,.645),vec3(.155,.515,.84),day);
     vec3 col=mix(a,b,min(1.,t*1.3));vec2 p=n.xz/(h+.11)*3.4;
     float f=.54*noise(p)+.27*noise(p*2.32)+.14*noise(p*4.82)+.07*noise(p*11.7);
     col=mix(col,mix(vec3(1.,.82,.67),vec3(1.,.985,.952),day),smoothstep(.485,.78,f)*smoothstep(.035,.32,h)*.89);
-    float k=max(0.,dot(n,normalize(light)));col+=vec3(1.,.81,.5)*(.27*pow(k,12.)+.5*pow(k,255.));col=mix(col,vec3(.61,.69,.77)+.21*f-.094*h,rain);gl_FragColor=vec4(mix(col,vec3(.038,.068,.122)+.065*f-.032*h,night),1.);
+    float k=max(0.,dot(n,normalize(light)));col+=vec3(1.,.81,.5)*(.27*pow(k,12.)+.5*pow(k,255.));
+    if(day<.999 && night<1.){
+      vec3 dusk=evening(n,normalize(light));
+      if(light.x>0.)dusk=mix(dusk,vec3(.54,.75,.91)-vec3(.40,.45,.46)*h,.44);
+      col=mix(dusk,col,day);
+    }
+    col=mix(col,vec3(.52,.61,.717)+.21*f-.096*h,rain);
+    if(night>0.){
+      vec3 moon=normalize(vec3(.36,.62,-.58));
+      float r=length(moon-n);
+      vec2 grid=n.xz/(h+.22)*108.;
+      float st=step(.988,hash(floor(grid)))*(1.-smoothstep(.017,.138,length(fract(grid)-.5)));
+      vec3 blue=mix(vec3(.055,.087,.172),vec3(.009,.021,.061),t)+.025*f;
+      blue+=(1.-rain)*(vec3(.72,.82,1.)*(st*smoothstep(.15,.37,h)*.53+.108*exp(-8.*r)+.87*(1.-smoothstep(.022,.024,r))));
+      col=mix(col,blue,night);
+    }
+    gl_FragColor=vec4(col,1.);
+    #include <colorspace_fragment>
   }
 `

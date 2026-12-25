@@ -90,19 +90,24 @@ function tower(w,wing,s) {
   // Both lanes open to the corridor. The south flight faces the lifts directly.
   hit(C,roof/2,outer-.104,width,roof,.208)
   hit(C,roof/2,run/2,.222,roof,run,false)
+  // The walking barrier spans the tower. Its climbable edge follows both sloping handrails.
+  w.obstacles.at(-1).handrail=true
   const foot=southEnd?0:3.78
   hit(.095,(roof+foot)/2,centre,.19,roof-foot,depth)
-  hit(width-.095,roof/2,centre,.19,roof,depth)
+  const cut=southEnd?3.801:0
+  hit(width-.095,(roof+cut)/2,centre,.19,roof-cut,depth)
+  if(southEnd)hit(width-.095,cut/2,(.11+outer)/2,.19,cut,outer-.11)
   box(.095,(roof+foot)/2,centre,.19,roof-foot,depth,cream,'ceramic')
-  box(width-.095,roof/2,(inner+run)/2,.19,roof,run-inner,cream,'ceramic')
+  box(width-.095,(roof+cut)/2,(inner+run)/2,.19,roof-cut,run-inner,cream,'ceramic')
+  if(southEnd)box(width-.095,cut/2,(run+.093)/2,.19,cut,run-.093,cream,'ceramic')
   if(!southEnd)lowerNorth(w,s)
-  box(C,roof-.094,centre,width,.187,depth,cream,'tiles')
+  box(C,roof-.094,centre,width-.36,.187,depth,cream,'tiles')
   hit(C,roof-.094,centre,width,.187,depth)
   box(C,roof+.151,centre,width,.302,depth,'#c6a17a','tiles')
   box(C,roof+.345,centre,width,.096,depth,cream)
 
   function slab(y,v,d) {
-    box(C,y-.13,v,width,.26,d,'#e4ebe5','floor')
+    box(C,y-.13,v,width-.36,.26,d,'#e4ebe5','floor')
     hit(C,y-.13,v,width,.26,d)
     box(C,y+.004,v,width-.12,.01,d-.01,'#b2d3d8','runner')
   }
@@ -126,8 +131,8 @@ function tower(w,wing,s) {
     slope(side,at(.5)+.063,.042,.226,len-.108,angle,'#81918d','granite')
     for(let i=0;i<steps;i++){
       const t=(i+.5)/steps, v=run*t, y=at(t)
-      box(u,y-.111,v,span,.223,tread,'#b5b4aa','granite')
-      box(u,y-.021,v,span+.015,.042,tread+.012,'#eee9db','granite')
+      box(u,y-.132,v,span,.180,tread,southEnd&&y0<1?'#a3bdbc':'#b5b4aa','granite')
+      box(u,y-.021,v,span+.015,.042,tread+.012,southEnd&&y0<1?'#a6ceca':'#eee9db','granite')
       box(u,y+.003,v-dir*(tread/2-.04),span-.064,.006,.044,i===0||i===steps-1?brass:'#777d7b')
       hit(u,y-.258,v,span,.127,tread)
     }
@@ -162,6 +167,7 @@ function tower(w,wing,s) {
     slab(y,inner/2,-inner)
     box(C,y+.012,-.079,width-.352,.009,.073,jade)
     for(const u of [.201,width-.201]){
+      if(!j&&southEnd&&u>C)continue
       box(u,y+.627,inner/2,.034,1.251,-inner,sky,'ceramic')
       box(u,y+.09,inner/2,.046,.168,-inner,'#687875','granite')
     }
@@ -175,7 +181,7 @@ function tower(w,wing,s) {
       box(C,y+3.45,inner+.005,.616,.381,.039,jade)
       sign(fl,C,y+3.45,inner-.02,.588,.353,paint,jade,pi)
     }
-    if((j===0&&southEnd)||j===top){
+    if(j===top){
       const x=j===0?back:first
       box(x,y+.446,0,2.313,.892,.18,tile,'ceramic')
       box(x,y+.918,0,2.317,.055,.21,'#b9b5ab','granite')
@@ -241,7 +247,7 @@ function lowerNorth(w,s){
     // The stepped cheek is clad in the same narrow tiles as the arcade wall.
     for(let i=0;i<count;i++){
       const v=-lowerRun+(i+.5)*step,y=height(v)
-      w.box(0,y-.121,v,2.222,.241,step,'#c3bdb1',0,'granite')
+      w.box(0,y-.142,v,2.222,.2,step,'#c3bdb1',0,'granite')
       w.box(0,y-.021,v,2.238,.042,step+.007,'#eeeadd',0,'granite')
       w.box(0,y+.002,v-step/2+.041,2.165,.006,.036,'#858177')
       w.box(-s*1.038,(y-.041)/2,v,.143,y-.041,step,'#e0e5df',0,'ceramic')
@@ -275,6 +281,9 @@ function lowerNorth(w,s){
       w.beam(0,.911,.018,0,.911,.029,.122,'#dce6b7',12)
       for(let k of [-1,1])w.box(k*.039,.862,.033,.043,.159,.009,'#4f964c')
       w.box(-s*.417,.825,.006,.181,.247,.016,'#d75945')
+      w.sign('AED',-s*.417,.862,.018,.164,.073,'#fff9f2')
+      w.sign('✚',-s*.417,.779,.018,.072,.069,'#fff9f2')
+      w.sign('AED',0,1.037,.037,.213,.086,'#f1fff5')
     })
   })
   // The monitor and freestanding unit face the arcade alongside the stair.
@@ -283,15 +292,28 @@ function lowerNorth(w,s){
     w.cyl(.708*s,.221,0,.294,.297,.328,'#a1947e',22,'granite')
     w.hit(.708*s,1.891,0,.552,3.782,.552)
     w.wall(0,1.026,.375,.674,1.926,.604,'#f0f0e9')
-    w.box(0,1.429,.691,.588,.887,.045,'#3b4346')
-    w.box(0,1.777,.722,.507,.116,.025,'#798b8e')
-    w.box(0,1.057,.764,.595,.055,.225,steel,0,'metal')
-    w.box(0,.578,.698,.494,.753,.027,'#dbdcce')
-    for(let i=-2;i<=2;i++)for(let j=-3;j<=3;j++)w.box(i*.079,.638+j*.066,.719,.045,.041,.01,'#687674')
-    for(const t of [-1,1]){
-      w.box(.128*t,1.618,.733,.066,.083,.052,t>0?'#5296b7':'#ba5045')
-      w.beam(.128*t,1.514,.746,.128*t,1.514,.828,.023,steel,8,'metal')
+    // The unit in the last video frame is a power-bank kiosk.
+    w.box(0,1.428,.691,.552,1.022,.036,'#3b4346')
+    w.box(0,1.401,.714,.498,.823,.015,'#334854',0,'glass')
+    w.box(0,1.862,.718,.504,.053,.019,'#171d20')
+    w.box(0,.589,.691,.524,.534,.026,'#d9dcd9')
+    for(let i=0;i<4;i++)for(let j=0;j<6;j++){
+      const x=(i-1.5)*.118,y=.384+j*.085
+      w.box(x,y,.713,.086,.05,.022,'#555e5d')
+      w.box(x,y+.009,.727,.069,.029,.014,(i*5+j)%4?'#88a543':'#5268bc',0,'light')
     }
+    w.sign('街电',0,.224,.703,.256,.113,'#25574e')
+    w.box(-.132*s,2.303,.129,1.066,.473,.04,'#f5ecd7')
+    for(const [j,txt] of ['教 学 区 域','请 勿 喧 哗'].entries())
+      w.sign(txt,-.132*s,2.397-j*.188,.155,.878,.193,'#253142')
+    w.box(.409*s,1.529,.184,.137,.301,.138,'#949790')
+    w.beam(.39*s,1.628,.157,.39*s,2.873,.157,.012,steel,6)
+    // Folding wet-floor sign beside the kiosk.
+    w.at(.488*s,.665,.12*s,()=>{
+      for(const q of [-1,1])w.tilt(0,.357,q*.102,.256,.59,.024,'#f5bf2b',-.35*q)
+      w.sign('⚠',0,.397,.212,.178,.175,'#643526')
+      w.sign('小心地滑',0,.228,.241,.226,.068,'#523320')
+    })
     w.box(0,2.985,.079,.258,.237,.143,'#5f6361')
     w.tilt(0,2.97,.169,1.032,.668,.096,'#212629',.149)
     w.tilt(0,2.958,.224,.943,.596,.019,'#303939',.149,0,'glass')

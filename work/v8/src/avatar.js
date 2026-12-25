@@ -68,7 +68,7 @@ function explorerSurface(field){
       }
       `).replace('#include <opaque_fragment>',`
       ${probe?`
-        vec3 coord=(vField*vec3(1.,1.,-1.)+vec3(120.,0.,111.))/vec3(308.,26.,210.);
+        vec3 coord=(vField*vec3(1.,1.,-1.)+vec3(128.,0.,114.))/vec3(319.2,26.,326.4);
         vec2 sampleField=texture(dayVolume,coord).rg;
         outgoingLight+=reflectedLight.indirectDiffuse*(.85*sampleField.r-.69);
         outgoingLight+=diffuseColor.rgb*(sampleField.g*vec3(.9,.845,.731)+.18*(1.-sampleField.r));
@@ -305,7 +305,7 @@ export function makeAvatar(lightField) {
   batches.clear();
 
   let phase=.12, velocity=0;
-  function update(dt,speed,time,seatHeight=0) {
+  function update(dt,speed,time,seatHeight=0,action=null) {
     dt=clamp(dt,0,.08);
     velocity=mix(velocity,clamp(speed,0,8),1-Math.exp(-dt*15));
     const walk=smooth(velocity,0,.85), run=smooth(velocity,3.15,7.6);
@@ -372,6 +372,27 @@ export function makeAvatar(lightField) {
       thigh.rotation.set(atan2(forward,down)+atan2(.415*sin(bend),.425+.415*cos(bend)),0,0);
       shin.rotation.x=-bend;
       foot.rotation.set(pitch-thigh.rotation.x+bend,-s*.066,0);
+    }
+    if(action){
+      const {tuck,lift,brace,land}=action;
+      const weight=Math.min(1,lift+1.95*tuck+land);
+      if(weight>0){
+        // The lead knee clears the obstacle first. The trailing foot folds
+        // under the hip as both hands release the edge.
+        hips.position.y=mix(hips.position.y,.91-.32*tuck-.103*land,weight);
+        body.rotation.set(mix(body.rotation.x,-.13*lift-.88*tuck-.32*land,weight),.25*tuck,.16*brace);
+        head.rotation.set(-.55*body.rotation.x,-.16*tuck,-.11*brace);
+        bag.rotation.x+=.08*lift;
+        for(const {s,upper,fore,thigh,shin,foot} of limbs){
+          const lead=s===1;
+          const fold=tuck*(lead?1.67:1.49)+.31*lift+.48*land;
+          thigh.rotation.set(mix(thigh.rotation.x,fold,weight),-.16*s*tuck,s*.18*tuck);
+          shin.rotation.x=mix(shin.rotation.x,-1.94*tuck-.41*lift-.96*land,weight);
+          foot.rotation.x=mix(foot.rotation.x,.4*tuck-.31*lift+.48*land,weight);
+          upper.rotation.set(mix(upper.rotation.x,-.54*s*lift+.33*land+.95*brace,weight),0,s*(.16+.41*lift+.24*brace));
+          fore.rotation.set(mix(fore.rotation.x,.25+.68*lift+.25*brace,weight),-.13*s,0);
+        }
+      }
     }
   }
   update(0,0,0);

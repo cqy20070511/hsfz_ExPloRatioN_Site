@@ -25,10 +25,10 @@ function materials(w){
   // Fan grille and blades share a cut-out texture.
   c.save();c.translate(247,1281)
   for(let i=0;i<4;i++){
-    c.rotate(H);c.fillStyle='#292725'
+    c.rotate(H);c.fillStyle='#555b58'
     c.fill(new Path2D('M0 0C65 -48 123 -75 202 -39Q235 35 160 66Q64 69 0 0'))
   }
-  c.strokeStyle='#303332';c.lineWidth=3.5
+  c.strokeStyle='#3c4140';c.lineWidth=3.5
   for(let i=0;i<92;i++){
     c.rotate(pi/46);c.beginPath();c.moveTo(0,0);c.lineTo(234,0);c.stroke()
   }
@@ -37,20 +37,38 @@ function materials(w){
   }
   c.lineWidth=10;c.beginPath();c.arc(0,0,234,0,2*pi);c.stroke()
   disk(0,0,54,'#9a9c94');disk(0,0,47,'#dedfd7')
-  disk(-5,-6,37,'#f5f6ed');disk(0,0,9,'#abad9d')
+  disk(-5,-6,37,'#b6b9af');disk(0,0,9,'#abad9d')
   c.restore()
   for(let i=0;i<3;i++){
     c.save();c.translate(502+173*i,1034)
-    c.fillStyle=['#eff3de','#fdf1e8','#f3eddb'][i];c.fillRect(0,0,170,305)
-    c.fillStyle='#586748';c.font='bold 29px KaiTi,serif'
-    c.fillText(['一粥一饭','光盘行动','均衡膳食'][i],85,44)
+    const wash=c.createLinearGradient(0,0,110,305)
+    wash.addColorStop(0,['#b9cc85','#e4e3cd','#d8e2c3'][i])
+    wash.addColorStop(1,['#a7c793','#c8d3c2','#b9cc9f'][i])
+    c.fillStyle=wash;c.fillRect(0,0,170,305)
+    c.save();c.beginPath();c.rect(0,0,170,305);c.clip()
     for(let j=0;j<9;j++){
-      c.save();c.translate(85,159);c.rotate(j*.69)
-      c.fillStyle=['#aba040','#d06e46','#5d9972'][i]
-      c.beginPath();c.ellipse(25,0,26,7,0,0,pi*2);c.fill();c.restore()
+      c.save();c.translate(167-j*9,4+(j%3)*5);c.rotate(j%2?-.63:.44)
+      c.fillStyle=['#536b40','#8aa658','#447754'][j%3]
+      c.beginPath();c.ellipse(0,6,5,14,0,0,pi*2);c.fill();c.restore()
     }
-    c.fillStyle='#874b45';c.font='19px KaiTi,serif'
-    c.fillText(['当思来处不易','按需取餐','蔬果常相伴'][i],85,250)
+    c.restore()
+    c.fillStyle=i===0?'#ffffef':'#754336';c.font='bold 27px KaiTi,serif'
+    c.fillText(['不剩饭 · 不剩菜','光盘行动','均衡膳食'][i],85,63,150)
+    disk(85,145,52,'#9fae99');disk(84,143,51,'#f4f2d9')
+    disk(84,143,39,'#cdd1b4');disk(84,143,36,'#fffce5')
+    if(i===1){
+      c.lineWidth=4;c.strokeStyle='#6b4230'
+      for(let j=0;j<2;j++){c.beginPath();c.moveTo(50+9*j,101);c.lineTo(132+5*j,178);c.stroke()}
+    }else{
+      for(let j=0;j<12;j++){
+        const a=j*pi/6
+        disk(84+22*Math.sin(a),142+19*Math.cos(a),8,['#d69445','#709344','#b74331'][j%3])
+      }
+      disk(84,141,16,'#f5edd1');disk(84,141,10,'#e7b237')
+    }
+    c.fillStyle='#394a38';c.font='bold 18px KaiTi,serif'
+    c.fillText(['珍惜每一粒米','按需取餐','蔬果常相伴'][i],85,226)
+    for(let j=0;j<5;j++)c.fillRect(22,246+j*8,126-(j===4?46:j%3*5),2)
     c.restore()
   }
   // Perforated return grille, kept in the poster atlas. The outer louvres
@@ -159,16 +177,16 @@ function pedestal(w,x,z,top,width){
 function station(w,x,z){
   w.hit(x,.745,z,1.68,1.35,2.88)
   // One continuous enamel rim. Each row of four seats is welded to a
-  // common square tube with feet under the two outer stools only.
+  // common square tube. Each yellow seat has a square steel foot.
   w.box(x,.814,z,.832,.063,2.85,ivory,0,'paint')
-  w.box(x,.848,z,.765,.009,2.786,'#43bece',0,'resin')
+  w.box(x,.848,z,.765,.009,2.786,z>13&&x<0?(x< -17?'#94c8c8':'#4ab3c1'):'#43bece',0,'resin')
   w.box(x,.758,z,.069,.051,2.474,'#777b76',0,'metal')
   for(const s of [-1,1]){
     pedestal(w,x,z+s*1.151,.779,.144)
     w.box(x,.756,z+s*1.151,.659,.052,.069,steel,0,'metal')
     const X=x+s*.634
     w.box(X,.453,z,.058,.066,2.312,'#848886',0,'brushed')
-    for(const t of [-1,1])pedestal(w,X,z+t*1.071,.427,.138)
+    for(const t of [-1.071,-.359,.359,1.071])pedestal(w,X,z+t,.427,.138)
     for(const dz of [-1.071,-.359,.359,1.071]){
       const colors=w.batch('resin').c,start=colors.length
       w.add(stool,X,.511,z+dz,.181,.035,.196,'#ffbf16',0,'resin')
@@ -228,6 +246,21 @@ function tray(w,x,z,a,sticks){
     w.box(0,.86,0,.393,.005,.276,'#bdc7cb',0,'metal')
     for(let [u,v,b,d] of [[-.091,.053,.198,.154],[.102,.053,.176,.154],[-.128,-.08,.123,.102],[0,-.08,.123,.102],[.128,-.08,.123,.102]])
       recess(w,u,.862,v,b,.03,d)
+    // Five wells stay inside the table dividers and clear of the hand rig.
+    const variant=Math.abs(Math.round(13*x+21*z))%3
+    for(const [u,v,r,col] of [[-.091,.05,.075,'#fff5df'],[.102,.051,.064,'#72a446'],[-.128,-.081,.041,'#c3793e'],[0,-.081,.042,'#efac37'],[.128,-.081,.042,variant?'#af4b32':'#ecd3a1']]){
+      w.add(morsel,u,.898,v,r,.032,r*.816,col,0)
+      for(let j=0;j<9;j++){
+        const t=2.4*j+variant,l=r*Math.sqrt(j/10)*.841
+        const tint=u<0&&v>0?'#fff8e9':j%3?col:v>0?'#b4c950':j===6?'#648341':'#eec07e'
+        w.add(morsel,u+l*Math.sin(t),.925-.017*l/r,v+l*.74*Math.cos(t),r*.35,.012+j%3*.004,r*.259,tint,t)
+      }
+    }
+    const side=sticks?-1:1
+    w.cyl(.251*side,.902,-.013,.085,.048,.095,ivory,18)
+    w.cyl(.251*side,.951,-.013,.087,.087,.008,steel,18,'metal')
+    w.cyl(.251*side,.956,-.013,.078,.079,.004,'#c38b49',18)
+    for(let i=0;i<6;i++)w.add(morsel,.251*side+.045*Math.sin(i),.959,-.013+.039*Math.cos(i),.013,.003,.009,i%2?'#437632':'#fee4ac',i)
     if(sticks)for(let s of [-1,1])w.beam(.071,.864,.154+s*.006,-.17,.864,.146+s*.005,.004,'#6d432b',7)
   })
 }
@@ -253,6 +286,14 @@ function pier(w,x,z){
   }
   w.box(x,.084,z,.643,.032,.643,'#918d82')
   fan(w,x,z+.312,0)
+}
+function tiledHall(w,width){
+  // Repeat a complete wall tile face so the floral frieze lines up with the columns.
+  const count=Math.ceil(width/.89),dx=width/count
+  for(let j=0;j<count;j++)w.add(plane,(j+.5)*dx-width/2,1.868,0,dx+.002,3.626,1,
+    '#fffefa',0,'食堂 · 花边瓷砖',null,{x:0,y:0,w:1,h:1})
+  for(const [j,u] of [-.38,-.16,.015,.22,.37].entries())
+    print(w,u*width,2.128,.019,.676,1.193,502+173*(j%3),1034,170,305)
 }
 function suspended(w,x,z){
   w.box(x,3.533,z,1.433,.113,1.369,'#f6f3e6')
@@ -285,6 +326,68 @@ function serving(w,j,style){
     w.beam(u+.204,1.308,.058,u+.26,1.378,-.023,.017,'#533e35',8)
   }
 }
+// Each strip is a single decal. Names and prices are period-style examples.
+const menuKey='食堂 · 价目表'
+function menuSheet(w){
+  const entries=[
+    '鲜肉包 红豆包 香芋酥 蛋挞 奶黄包 花卷 馒头 蒸饺 糯米鸡 葱油饼',
+    '白切鸡 红烧鱼 西红柿炒蛋 香菇滑鸡 豆腐 蒸水蛋 时蔬 紫菜蛋汤 白饭 杂粮饭',
+    '蒸排骨 土豆牛肉 肉末茄子 豆角炒肉 蒜蓉菜心 冬瓜焖鸭 凉拌青瓜 咕噜肉 炒三丝 豉油鸡',
+    '叉烧饭 鸡扒饭 牛肉饭 烧鸭饭 咖喱鸡饭 肉酱意粉 炒牛河 云吞面 汤米粉 陈村粉',
+    '米饭 杂粮饭 红薯 玉米 冬瓜汤 老火汤 莲藕汤 绿豆沙 小米粥 白粥',
+    '炸油条 炸春卷 芝麻球 咸水角 夹口酥 咸豆糕 每日蛋 炸馒头 鸡蛋糕 蛋挞'
+  ]
+  const price=[[2,1.5,2,2,1.5,1,1,3,4,1.5],[4,3,2,4,1.5,1.5,1,1,.5,1],
+    [4,4,2,2,1.5,3,1.5,4,2,4],[7,7,8,7,7,6,6,5,5,5],[.5,1,1.5,1.5,1,3,2,1.5,1,1],[1.5,1.5,1,1,1,1,2,1,2,2]]
+  const a=document.createElement('canvas');a.width=1536;a.height=6*112
+  const g=a.getContext('2d')
+  g.textBaseline='middle'
+  for(let j=0;j<6;j++){
+    const top=j*112
+    let grad=g.createLinearGradient(0,0,1536,0)
+    grad.addColorStop(0,'#b5dd73');grad.addColorStop(.25,'#f7f9d7');grad.addColorStop(.88,'#fffae8');grad.addColorStop(1,'#c4e793')
+    g.fillStyle=grad;g.fillRect(0,top,1536,112)
+    entries[j].split(' ').forEach((name,i)=>{
+      const x=307*(i>>1),y=top+30+52*(i%2)
+      if(i%2===0&&i){g.fillStyle='#89b759';g.fillRect(x,top+8,2,96)}
+      g.textAlign='left';g.font='bold 36px Microsoft YaHei';g.fillStyle='#154738'
+      g.fillText(name,x+17,y,171)
+      g.textAlign='right';g.fillStyle='#a63432';g.font='bold 37px Georgia'
+      g.fillText(price[j][i].toFixed(2),x+283,y,92)
+    })
+  }
+  const map=new T.CanvasTexture(a);map.colorSpace=T.SRGBColorSpace;map.anisotropy=4
+  w.materials[menuKey]=new T.MeshBasicMaterial({name:menuKey,map,vertexColors:true})
+}
+function menu(w,style){
+  w.box(0,2.333,.817,4.714,.347,.073,'#65913b',0,'paint')
+  w.add(plane,0,2.333,.86,4.651,.316,1,'#fff',0,menuKey,null,{x:0,y:1-(style+1)/6,w:1,h:1/6})
+  for(let j=-1;j<=1;j++){
+    const x=j*1.543
+    w.beam(x,3.168,.877,x,3.168,1.017,.046,black)
+    for(let k=0;k<8;k++){
+      const p=t=>[x,3.164+.213*Math.sin(t),1.009+.207*(1-Math.cos(t))]
+      w.beam(...p(k*pi/8),...p((k+1)*pi/8),.012,black,6)
+    }
+    w.cyl(x,3.143,1.423,.04,.088,.093,black,12)
+    w.cyl(x,3.092,1.423,.081,.079,.013,'#fff7d3',12,'light')
+  }
+  // Stacked crockery on the shelf behind the glass.
+  w.box(0,1.543,-.119,4.387,.042,.369,'#b6c1c0',0,'brushed')
+  for(let j of [-1,1]){
+    w.box(j*1.902,1.379,-.176,.046,.31,.063,steel,0,'metal')
+    for(let i=0;i<3;i++){
+      let x=j*(1.24+i*.294)
+      for(let k=0;k<3+(i+style)%4;k++){
+        w.cyl(x,1.604+.039*k,-.11,.121,.062,.079,'#e6e9e4',14)
+        w.cyl(x,1.639+.039*k,-.11,.125,.124,.012,'#97b4c1',14)
+      }
+    }
+  }
+  w.beam(-1.987,1.909,.775,-1.987,1.909,.806,.199,'#66953d',26)
+  w.beam(-1.987,1.909,.806,-1.987,1.909,.813,.18,'#e4ee9c',26,'light')
+  w.sign(String(11+style),-1.987,1.911,.819,.298,.292,'#bf4126')
+}
 function counter(w,style){
   const title=['风味面点','大众套餐','现炒小菜','特色风味','主食汤品','点心'][style]
   const dark='#353635',green='#1c7054'
@@ -303,9 +406,7 @@ function counter(w,style){
   w.box(0,2.572,.91,4.742,.142,.074,'#237e68')
   w.sign(title,0,2.571,.954,1.06,.126,'#fffbdc')
   w.box(0,.445,.82,4.74,.157,.031,'#dfa59b',0,'tiles')
-  for(let j of [-2,-1,1,2])w.box(j*.78,2.566,.957,.697,.081,.012,'#93b79c')
-  w.beam(-1.971,2.877,.93,-1.971,2.877,.948,.191,'#f4db89',16)
-  w.sign(String(11+style),-1.971,2.876,.96,.28,.239,'#133a40')
+  menu(w,style)
   for(let s of [-1,1]){
     w.box(2.31*s,1.924,.583,.097,1.91,.096,steel,0,'brushed')
     w.box(s*2.252,1.031,.348,.235,.105,.6,'#c0b6a0',0,warm)
@@ -327,9 +428,13 @@ function counter(w,style){
   const tx=style%2?1.59:-1.59
   w.box(tx,1.102,.903,.213,.036,.167,black)
   w.cyl(tx,1.207,.9,.02,.02,.211,black)
-  w.tilt(tx,1.372,.918,.253,.184,.067,black,-.253)
+  w.tilt(tx,1.372,.918,.286,.217,.081,'#294872',-.253)
+  w.tilt(tx,1.371,.922,.271,.199,.081,steel,-.253)
   w.tilt(tx,1.378,.958,.217,.133,.018,'#092e33',-.253)
-  w.sign('0.00',tx,1.385,.991,.174,.085,'#9ef8ce','transparent')
+  w.sign('0.00',tx,1.385,.999,.187,.097,'#e1ffff','#1559b8')
+  w.box(tx+.105,1.316,.995,.028,.013,.011,'#87ed8f',0,'light')
+  w.box(tx+.307,1.099,.91,.219,.025,.188,'#214979')
+  w.sign('刷卡',tx+.309,1.044,1.032,.227,.087,'#eeffef','#2c5684')
   w.box(0,2.267,-.31,4.428,.029,.038,'#f6c789',0,'light')
   for(let j=-3;j<=3;j++)w.box(j*.61,1.72,-.318,.022,1.143,.021,'#ba9d7f',0,warm)
 }
@@ -604,6 +709,67 @@ function dining(w){
     }
   })
 }
+// A366/A367, in the memoir's canteen section. Each dish fits the same
+// half table as the pressed trays, including when the dividers are shown.
+function alumniLunch(w,x,z,noodles){
+  w.at(x,z,-H,()=>w.elevate(.853,()=>{
+    const china='#faf8ef',blue='#285280'
+    const bowl=new T.LatheGeometry([[.039,0],[.051,.002],[.052,.01],[.078,.019],
+      [.099,.036],[.116,.065],[.128,.091],[.129,.1],[.124,.1],[.122,.092],
+      [.11,.068],[.08,.032],[.042,.021],[0,.021]].map(([r,h])=>new T.Vector2(r,h)),40)
+    w.add(bowl,0,0,0,1,1,1,china,0,'ceramic')
+    const rim=new T.TorusGeometry(.126,.002,5,48)
+    if(noodles){
+      const rot=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),H)
+      for(const y of [.091,.1])w.add(rim,0,y,0,1,1,1,blue,0,'ceramic',rot)
+      for(let j=0;j<36;j++)w.at(0,0,j*pi/18,()=>{
+        w.tilt(0,.089,.126,.012,.014,.002,blue,.39,.65)
+        w.tilt(0,.091,.12,.013,.016,.003,blue,.39,-.65)
+      })
+      w.cyl(0,.068,0,.119,.091,.031,'#d58b33',36,'resin')
+      for(let j=0;j<9;j++){
+        const pts=[]
+        for(let k=0;k<13;k++){
+          const t=k*.72+j*2.4,r=.048+.022*Math.sin(t*2+j*.9)
+          pts.push(new T.Vector3(r*Math.cos(t),.085+j*.0016+.004*Math.sin(k*1.8+j),r*Math.sin(t)))
+        }
+        w.add(new T.TubeGeometry(new T.CatmullRomCurve3(pts),35,.0029,5),0,0,0,1,1,1,j%2?'#ffedaa':'#f9df9c')
+      }
+      for(let i=0;i<11;i++){
+        const a=1.32+i*.189
+        w.ball(.091*Math.cos(a),.087+i%2*.004,.087*Math.sin(a),.011,.008,.007,i%3?'#b36b24':'#df963f')
+      }
+      w.ball(.048,.097,-.056,.051,.009,.046,'#d58126')
+      w.ball(.047,.1,-.056,.048,.01,.044,'#fff0b1')
+      w.ball(.051,.11,-.055,.024,.011,.025,'#f3a830')
+      for(const s of [-1,1])w.beam(.016,.101,.008+s*.006,.225,.117,-.055+s*.014,.0044,'#602915',7,'oak')
+    }else{
+      w.cyl(0,.069,0,.107,.073,.061,'#49522a',30)
+      w.cyl(0,.099,0,.103,.104,.006,'#f3a320',30)
+      for(let j=0;j<15;j++)w.at(0,0,j*2*pi/15,()=>{
+        w.ball(0,.078,.093,.024,.025,.015,'#55612b')
+        w.ball(0,.101,.087,.024,.006,.016,'#f2ad36')
+      })
+      w.ball(0,.1,0,.074,.024,.074,'#fff6d7')
+      for(let j=0;j<53;j++){
+        const t=j*2.4,r=Math.sqrt(j/53)*.072
+        w.add(morsel,r*Math.cos(t),.122-.017*r/.072,Math.sin(t)*r,.006,.004,.003,j%3?'#fff7db':'#e8d8ae',t)
+      }
+      for(let j=0;j<7;j++){
+        const t=j*2.4
+        w.add(morsel,.026+.033*Math.cos(t),.13+.006*Math.cos(t),.043*Math.sin(t),.027,.017,.016,j%2?'#93492c':'#af6145',t)
+      }
+    }
+    for(let i=0;i<4;i++){
+      const z=.024-i*.018
+      w.beam(-.075,.111,z,-.105,.113,z+.039,.008,'#cfde84')
+      w.add(morsel,-.071,.112+i*.001,z,.029,.015,.019,i%2?'#386e26':'#53852e',-1)
+    }
+    const y=noodles?.105:.133
+    w.ball(-.026,y,.031,.032,.006,.022,'#b5b1a7','metal')
+    w.beam(-.05,y,.029,-.219,y+.026,.048,.0062,'#b1b5ae',8,'metal')
+  }))
+}
 function seating(w){
 
   // Shallow contact shadows remain visible when phone shadow maps are off.
@@ -621,7 +787,11 @@ function seating(w){
     w.add(plane,x,.076,z,2.65,3.87,1,ivory,0,contact,flat,{x:0,y:0,w:1,h:1})
   }
   for(const [i,s,t] of [[3,-1,.37],[6,-1,1.07],[7,1,-.36],[10,1,.36],[12,-1,-1.08],[14,-1,.36],[16,1,-.36],[20,1,1.06],[24,-1,-.36],[28,1,.36]]){
-    const [x,z]=rows[i];tray(w,x+s*.195,z+t,s*H+.023,s>0)
+    const [x,z]=rows[i]
+    if(i===14){
+      alumniLunch(w,x-.194,z+.36,false)
+      alumniLunch(w,x-.194,z-.36,true)
+    }else tray(w,x+s*.195,z+t,s*H+.023,s>0)
   }
   const parent=w.name
   w.group(partitions)
@@ -629,7 +799,7 @@ function seating(w){
   w.group(parent)
 }
 export function canteen(w){
-  materials(w);glazing(w)
+  materials(w);glazing(w);menuSheet(w)
   entryHall(w);w.at(0,-3,0,()=>service(w));dining(w);seating(w)
-  diningAnnex(w,{windowBay,station,tray,suspended,ceilingFan,fan,pier})
+  diningAnnex(w,{windowBay,station,tray,suspended,ceilingFan,fan,pier,tiledHall})
 }

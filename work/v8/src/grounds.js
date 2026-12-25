@@ -1,3 +1,4 @@
+import {northRoad,westRoad,scienceWalk} from './fieldPlan.js'
 import * as T from 'three'
 import {broadleaf,palmLeaves,plantBed,crown,hedgeTexture} from './planting.js'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -13,7 +14,7 @@ const frond=(()=>{
   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));g.setIndex(ids);g.computeVertexNormals()
   return g
 })()
-function palm(w,x,z,H=9){
+export function palm(w,x,z,H=9){
   w.add(new T.CylinderGeometry(.5,1,1,12),x,H*.45,z,.28,H*.9,.28,'#b9a18b',0,'bark',null,{x:0,y:0,w:1.55,h:H*.67})
   w.hit(x,H*.42,z,.39,H*.84,.39)
   for(let j=1;j<H*3.35;j++){
@@ -54,6 +55,8 @@ export function bench(w,x,z,ang){
   })
 }
 function pole(w,x,z){
+  w.lamps??=[]
+  w.lamps.push([x,z])
   w.cyl(x,2.72,z,.067,.127,5.44,'#3e5361')
   w.cyl(x,.36,z,.18,.25,.72,'#536660')
   w.cyl(x,5.56,z,.32,.23,.34,'#ffefc3',8,'light')
@@ -146,27 +149,55 @@ function garden(w){
     const g=new T.ExtrudeGeometry(shape,{depth:d,bevelSize:bevel,bevelThickness:bevel,bevelSegments:1})
     w.add(g,0,y,0,1,1,1,col,0,mat,turn)
   }
-  // Two dark stone inlays curl around one another on the east and west paths.
-  function flourish(s){
-    const strips=[
-      [[15.09,0],[18.52,0],[18.93,-.17],[19.29,-1.19],[19.71,-1.49],[20.18,-1.26],
-        [20.52,-.26],[20.96,.12],[21.325,-.098],[21.4,-.824],[21.72,-1.27],
-        [22.16,-1.38],[22.5,-1.13],[22.75,-.31],[23.17,0],[32.43,0]],
-      [[19.224,1.326],[19.3,.823],[19.57,.306],[19.911,.281],[20.329,1.168],
-        [20.844,1.495],[21.274,1.386],[21.601,.718],[21.95,.532],[22.228,.803],[22.299,1.392]]
-    ]
-    for(const knots of strips){
-      const curve=new T.CatmullRomCurve3(knots.map(([x,z])=>new T.Vector3(s*x,.063,s*z)))
-      const v=[],t=[]
-      for(let i=0;i<=160;i++){
-        const p=curve.getPoint(i/160),u=curve.getTangent(i/160),r=.06
-        v.push(p.x-r*u.z,p.y,p.z+r*u.x,p.x+r*u.z,p.y,p.z-r*u.x)
-        if(i>0){const j=2*i;t.push(j-2,j,j-1,j-1,j,j+1)}
+  // Water runs from the two notches in the central pool to the arcades.
+  // Cut the channel profile out of the paving, then line the two banks.
+  function watercourse(s){
+    const controls=[[14.29,-.21*s],[14.68,-.21*s],[15.5,0],[17.7,0],[18.5,-.18],[19,-1.29],[19.64,-1.65],
+      [20.03,-.84],[19.42,.57],[19.62,1.46],[20.24,1.64],[20.77,.63],[20.72,-.86],
+      [21.28,-1.47],[21.85,-1.18],[21.93,-.49],[21.54,.16],[21.95,1.08],[22.65,1.57],
+      [23.32,1.42],[23.95,.31],[24.66,0],[26.52,0],[28.82,.22],[30.35,0],[31.61,0]]
+    const path=new T.CatmullRomCurve3(controls.map(([x,z])=>new T.Vector3(x,0,z)))
+    const banks=[[],[]],vertices=[],faces=[]
+    for(let i=0;i<=288;i++){
+      const t=i/288,p=path.getPoint(t),d=path.getTangent(t),r=.112+.031*cos(t*13)+.36*T.MathUtils.smoothstep(p.x,29.7,31.45)
+      const y=.087-.021*T.MathUtils.smoothstep(p.x,15.32,15.61)
+      for(const j of [0,1]){
+        const l=j?1:-1,x=p.x+d.z*l*r,z=p.z-d.x*l*r
+        banks[j].push(new T.Vector2(x,-z))
+        vertices.push(x,y,z)
       }
-      const g=new T.BufferGeometry()
-      g.setAttribute('position',new T.Float32BufferAttribute(v,3));g.setIndex(t);g.computeVertexNormals()
-      w.add(g,0,0,0,1,1,1,'#292725',0,'granite')
+      if(i){const k=2*i;faces.push(k-2,k,k-1,k-1,k,k+1)}
     }
+    // Use an open notch. A closed hole which touches the outside contour
+    // is ambiguous to triangulate and may be filled across the stream.
+    const edge=[...banks[0],...banks[1].reverse()]
+    const ground=new T.Shape([new T.Vector2(14.29,-2.9),new T.Vector2(33.45,-2.9),
+      new T.Vector2(33.45,2.9),new T.Vector2(14.29,2.9),...edge.slice().reverse()])
+    const surface=new T.BufferGeometry()
+    surface.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
+    surface.setIndex(faces);surface.computeVertexNormals()
+    w.at(0,0,s<0?pi:0,()=>{
+      w.add(new T.ShapeGeometry(ground),0,.082,0,1,1,1,'#a19e96',0,'stone',turn)
+      w.add(surface,0,0,0,1,1,1,'#4b7364',0,'water')
+      const bank=[],idx=[]
+      for(let j=0;j<edge.length;j++){
+        const a=edge[j],b=edge[(j+1)%edge.length],n=bank.length/3
+        if(a.x<14.48&&b.x<14.48)continue
+        const d=b.clone().sub(a).normalize(),u=.033*d.y,v=-.033*d.x
+        for(const p of [a,b])bank.push(p.x,.044,-p.y,p.x,.091,-p.y,p.x+u,.091,-p.y-v)
+        idx.push(n,n+1,n+3,n+1,n+4,n+3,n+1,n+2,n+4,n+2,n+5,n+4)
+      }
+      const sides=new T.BufferGeometry()
+      sides.setAttribute('position',new T.Float32BufferAttribute(bank,3))
+      sides.setIndex(idx);sides.computeVertexNormals()
+      w.add(sides,0,0,0,1,1,1,'#493f34',0,'granite')
+      for(let j=0;j<11;j++){
+        const x=15.92+j*1.5
+        for(const k of [-1,1])w.box(x,.086,k*2.49,.013,.004,.752,'#827e76')
+      }
+      for(const [x,z,r] of [[30.68,.2,.148],[31.45,-.174,.17],[31.19,-.318,.115],[30.21,-.198,.108]])
+        w.ball(x,.094,z,r,r*.738,1.18*r,'#987c61','granite')
+    })
   }
   const pad=(()=>{
     // A shallow, slightly rippled bowl with a narrow radial notch.
@@ -184,9 +215,9 @@ function garden(w){
     const greens=['#69864b','#71974d','#516c32','#8ca351','#47763b']
     for(let i=0;i<32;i++){
       const a=i*pi/16,r=12.62+.837*sample(),x=r*cos(a),z=r*sin(a)
-      if(Math.abs(x)<3.72||Math.abs(z)<3.72)continue
+      if(Math.abs(x)<2.97||z> -1.28)continue
       // Leave the plinths of the stone spheres clear.
-      const free=(x,z)=>Math.hypot(x,z)>11.91&&Math.hypot(x,z)<14.234
+      const free=(x,z)=>Math.hypot(x,z)>11.91&&Math.hypot(x,z)<14.234&&z<-.7
         &&Math.hypot(x-13.29*cos((Math.floor(a*6/pi)+.5)*pi/6),
           z-13.29*sin((Math.floor(a*6/pi)+.5)*pi/6))>1
       for(let j=0;j<9;j++){
@@ -270,7 +301,7 @@ function garden(w){
   w.box(0,.045,0,5.8,.026,73,'#95908a',0,'stone')
   w.box(0,.043,0,68,.024,5.8,'#95908a',0,'stone')
   for(const side of [-1,1]){
-      flourish(side)
+    watercourse(side)
     w.box(2.875*side,.059,0,.077,.004,73,'#534f49')
     w.box(0,.057,2.875*side,66,.004,.077,'#534f49')
     for(let j=0;j<34;j++){
@@ -282,44 +313,85 @@ function garden(w){
   w.cyl(0,.064,0,15.06,15.06,.017,'#8b8177',112,'stone')
   w.cyl(0,.074,0,14.52,14.52,.011,'#354a40',112,'water')
   // Thin granite edging, a dark damp return and separated joints at the pool.
-  for(const rad of [8.055,14.548])for(let j=0;j<144;j++){
+  for(const rad of [7.54,14.548])for(let j=0;j<144;j++){
     const a=2*pi*j/144
+    if(rad>14&&(Math.abs(cos(a))<.022||Math.abs(sin(a))<.13))continue
     w.at(0,0,a,()=>{
       const len=2*rad*Math.tan(pi/144)
       w.box(0,.093,rad,len,.038,.079,'#554c41',0,'granite')
       w.box(0,.115,rad,len-.008,.022,.094,'#b9b3a6',0,'granite')
     })
   }
-  w.cyl(0,.084,0,8.12,8.12,.015,'#31453c',96,'water')
+  w.cyl(0,.084,0,7.56,7.56,.015,'#31453c',96,'water')
     lilies()
+    // In the central bowl most pads grow in small, separated rosettes.
+    for(let j=0;j<19;j++){
+      const a=j*2.39996,r=4.14+2.907*sample()
+      const x=r*cos(a),z=r*sin(a)
+      if(Math.abs(x)<2.67||Math.abs(z)<1.02)continue
+      for(let k=0;k<11;k++){
+        const t=a+k*2.41,d=.158*Math.sqrt(k),s=.126+.086*sample()
+        w.add(pad,x+cos(t)*d,.101+sample()*.018,z+sin(t)*d,s,s,s,
+          ['#618443','#476337','#8b9c44','#9dba65','#557339'][k%5],-t)
+      }
+    }
     for(let i=0;i<125;i++){
     const a=w.rand()*pi*2,r=i<95?3+4.7*w.rand():11.76+2.04*w.rand()
     let x=r*cos(a),z=r*sin(a),s=.09+w.rand()*.155
     if(Math.abs(x)<1.95||Math.abs(z)<2.7&&r>10)continue
+    if(z>0&&r>10){w.rand();if(i%7===0)for(let j=0;j<12;j++)w.rand();continue}
       if(Math.abs(z)<3.32&&Math.abs(x)>3.48&&r<8)z=(z<0?-1:1)*(3.616+.697*sample())
-      if(r<8&&Math.hypot(x,z)>7.682)x*=.845
+      if(r<8&&Math.hypot(x,z)>7.3){x*=.877;z*=.877}
       w.add(pad,x,.105,z,s,s,s,w.pick(['#497640','#70a04b','#67883c','#9faa4d']),a*6)
     if(i%7===0)for(let j=0;j<6;j++)w.bush(x+.108*cos(j*1.05),.24,z+.108*sin(j*1.05),.102,.118,.093,w.pick(['#ff9e9b','#ffdddb','#ffffdd']))
   }
+  // One half of the court is a dry crescent of granite. Across the
+  // bridge each course breaks into individual stones over the water.
+  const wedge=(inner,outer,joint)=>{
+    const g=new T.BoxGeometry(),p=g.attributes.position
+    for(let k=0;k<p.count;k++){
+      const r=p.getZ(k)>0?outer:inner
+      p.setXYZ(k,Math.sign(p.getX(k))*(r*Math.tan(pi/96)-joint),p.getY(k),r)
+    }
+    g.computeVertexNormals();return g
+  }
+  const bands=[7.55,8.64,9.49,10.35,11.24]
+  const treads=[false,true].map(wet=>bands.slice(1).map((r,j)=>wedge(bands[j]+(wet?.034:0),r-(wet?.034:.007),wet?.028:0)))
+  const edge=wedge(11.24,14.55,0)
   for(let i=0;i<96;i++){
-    const a=i*pi/48
+    const a=(i+.5)*pi/48,wet=cos(a)<0
     w.at(0,0,a,()=>{
-      for(let j=0;j<3;j++){
-        const r=8.43+j*.97
-        let h=.093+.058*j
-        w.box(0,h/2+.04,r,2*r*Math.tan(pi/96)-.009,h,1.01,w.pick(['#c3bcb0','#b7afa2','#cbc3b8']),0,'stone')
-        w.box(0,h+.042,r-.47,2*(r-.47)*Math.tan(pi/96),.012,.062,'#f0e3d1')
+      for(let j=0;j<4;j++){
+        const y=[.105,.161,.219,.281][j]
+        const light=wet?['#d9d4c6','#d3cdbe','#e3dece'][Math.floor(sample()*3)]:'#d3cfbf'
+        w.add(treads[+wet][j],0,(y+.042)/2,0,1,y-.042,1,j?light:'#757472',0,j?'stone':'granite')
       }
-      w.box(0,.08,11.18,.73,.072,.73,'#c8bdb1',0,'stone')
-      if(Math.abs(cos(a))>.976||Math.abs(sin(a))>.976)w.box(0,.067,12.83,.975,.053,3.66,'#897e71',0,'stone')
-      if(Math.abs(sin(a))>.168)w.hit(0,.35,11.59,.84,.7,.44,0,false)
+      if(!wet&&Math.abs(cos(a))>.016)w.add(edge,0,.071,0,1,.058,1,'#9d9990',0,'stone')
+      if(Math.abs(sin(a))>.167){
+        const r=wet?11.48:7.56
+        w.hit(0,.342,r,2*r*Math.tan(pi/96)+.012,.68,.31,0,false)
+      }
     })
+    // Preserve the planting stream used outside the garden.
+    w.rand();w.rand();w.rand()
+  }
+  for(const sz of [-1,1]){
+    const saved=w.seed
+    w.box(0,.082,12.825*sz,3.86,.059,3.49,'#a8a498',0,'stone')
+    for(const sx of [-1,1])for(let j=0;j<10;j++){
+      const x=1.814*sx,z=sz*(11.38+j*.317)
+      w.cyl(x,.242,z,.136,.095,.266,'#a34e34',9)
+      w.cyl(x,.349,z,.148,.148,.047,'#b7653e',9)
+      w.bush(x,.426,z,.154,.122,.156,'#416736')
+      for(let k=0;k<4;k++)crown(w,x+.085*cos(k*1.59),.523+.067*sample(),z+.085*sin(k*1.59),.09,.078,k%3?'#e53735':'#bc2937')
+    }
+    w.seed=saved
   }
   for(let i=0;i<12;i++){
     let a=(i+.5)*pi/6,x=13.29*sin(a),z=13.29*cos(a)
     w.cyl(x,.108,z,.485,.505,.068,'#343d36',36,'granite')
     w.cyl(x,.146,z,.369,.48,.048,'#70675b',36,'granite')
-    w.add(orb,x,.934,z,.84,.84,.84,w.pick(['#dcc6ac','#d5c2ae','#dfcab1']),a,'sanded',null,{x:0,y:0,w:2,h:1})
+    w.add(orb,x,.934,z,.84,.84,.84,w.pick(['#b9ac9a','#b0a393','#beb3a4']),a,'sanded',null,{x:0,y:0,w:2,h:1})
     w.hit(x,.926,z,1.54,1.72,1.54,0,false)
   }
   for(let j=0;j<44;j++){
@@ -328,7 +400,11 @@ function garden(w){
     w.tilt(0,y-.422,z,3.87,.103,.531,'#766c5e',a,0,'granite')
     w.tilt(0,y-.53,z,3.894,.112,.515,'#b8aa99',a,0,'granite')
     for(let s of [-1,1]){
-      w.tilt(1.78*s,y+.021,z,.368,.772,.501,'#cbbbaa',a,0,'stone')
+      w.tilt(1.78*s,y+.021,z,.368,.772,.501,'#beb8ad',a,0,'stone')
+      // Narrow grout line under the parapet and separate arch stones below.
+      w.tilt(1.968*s,y-.177,z,.023,.057,.513,'#706b65',a,0,'granite')
+      w.tilt(1.954*s,y-.486,z,.079,.234,.494,j%3===2?'#aca798':'#b8b2a7',a,0,'granite')
+      if(j%2===0)w.tilt(1.969*s,y+.1,z-.238,.019,.49,.013,'#837c71',a,0,'stone')
       w.tilt(1.78*s,y+.414,z,.434,.049,.512,'#7b7264',a)
       w.tilt(1.78*s,y+.465,z,.429,.058,.499,'#f0dfcb',a,0,'granite')
       w.tilt(1.78*s,y-.315,z,.456,.096,.527,'#d9c8b4',a,0,'granite')
@@ -362,7 +438,7 @@ function garden(w){
     plantBed(w,x,.29,z,6.28,depth/2-.3,450)
     for(let k=0;k<2;k++){
       let X=x+(k?2.56:-2.56),Z=z+(k?1:-1)*(sz<0?1.52:2)
-      const stones=sx===1&&sz===1
+      const stones=sx===-1&&sz===-1
       w.cyl(X,.337,Z,2.14,2.14,.17,'#66802c',26,'hedge')
       w.cyl(X,.426,Z,1.84,1.84,.18,stones?'#738f3c':k?'#8a403e':'#b7aa39',24,'hedge')
       if(stones)boulder(X,Z,k===1)
@@ -386,10 +462,11 @@ function garden(w){
         const diamond=light&&Math.abs(tz)<10
         const width=s*(diamond?.252:.287)
         w.box(A,.334,B,width,.113,width,'#50452f',diamond?pi/4:0)
-        w.add(trimmed,A,light?.556:.493,B,diamond?.89:1,light?1.077:.94,diamond?.89:1,light?'#b8c536':olive?'#728035':'#713242',diamond?pi/4:0,'hedge')
+        w.add(trimmed,A,light?.556:.493,B,diamond?.89:1,light?1.077:.94,diamond?.89:1,light?'#ac8745':olive?'#be3c67':'#572e39',diamond?pi/4:0,'hedge')
         for(let t=-3;t<=3;t++)for(let e of [-1,1]){
           const u=e*width*.38,v=t*width*.118
-          const col=light?'#c4d75c':olive?'#95aa60':'#9d475e'
+          const col=light?'#c49953':olive?['#fa73a4','#ffdcef','#fc98cf'][Math.abs(t)%3]:'#784252'
+          if(olive&&!light)for(let q=0;q<6;q++)crown(w,A+width*(sample()-.5),.682+.067*sample(),B+width*(sample()-.5),.117,.087,col)
           for(const [m,n] of [[u,v],[v,u]])crown(w,A+(diamond?(m+n)*.707:m),light?.71:.627,B+(diamond?(m-n)*.707:n),.135,.054,col)
         }
       }
@@ -494,21 +571,47 @@ function gate(w){
     if(i%3===0)w.box(x,.055,91.5,.079,.008,9.44,'#b6a891',0,'granite')
   }
   for(let i=-1;i<=1;i++)w.box(-5.86,.054,91.49+i*4,13.74,.005,.061,'#c5b39c')
+  // From the street the pedestrian readers are recessed on the left.
+  // Leave the middle passage clear for both directions of student traffic.
+  for(const x of [-5.37,-4.15,-2.75,-1.53]){
+    w.wall(x,.55,100.99,.243,1.01,1.84,'#d9dedd',0,'brushed')
+    w.box(x,.151,100.99,.25,.16,1.86,'#474f56')
+    w.hit(x,1.1,100.99,.255,.154,1.85)
+    w.box(x,1.076,100.99,.255,.068,1.85,'#242d31')
+    for(const d of [-1,1]){
+      const z=100.99+d*.712
+      w.box(x,1.134,z,.202,.068,.317,'#314953')
+      w.box(x,1.17,z,.133,.01,.191,'#60959c',0,'glass')
+      w.sign('↑',x,.867,100.99+d*.94,.157,.155,'#72ffd0','#184038',d>0?0:pi)
+    }
+    w.box(x,.665,100.748,.31,.623,.81,'#94bbc3',0,'glazing')
+  }
+  const gold='#ffb826',ink='#27292b'
+  w.wall(5.11,.68,102.49,.544,1.258,.546,gold,0,'paint')
+  w.box(5.11,1.33,102.49,.57,.074,.58,ink)
+  w.box(5.11,.127,102.49,.601,.139,.61,ink)
+  for(let i=0;i<5;i++)w.box(5.11,.336+i*.056,102.768,.297,.022,.024,'#79542f')
+  w.beam(5.11,1.071,102.726,5.11,1.071,102.949,.156,ink,16)
+  w.beam(5.11,1.071,102.948,5.11,1.071,102.968,.094,'#bfc8c9',16,'metal')
+  w.wall(1.928,1.071,102.854,6.342,.141,.084,gold)
+  for(let i=0;i<13;i++){
+    const x=-1.066+i*.487
+    w.box(x,1.071,102.854,.197,.144,.089,ink)
+    w.box(x+.235,1.071,102.854,.149,.066,.092,'#fff7c8',0,'light')
+  }
+  w.wall(-1.156,.53,102.854,.108,.97,.114,gold)
+  w.box(-1.156,.108,102.854,.258,.119,.274,ink)
+  w.box(-1.156,.927,102.854,.25,.116,.236,ink)
+  for(const [x,d] of [[-1.25,-.21],[4.91,.206]]){
+    for(let i=0;i<4;i++){
+      const u=x+i*d,z=104.1+i*1.86
+      w.box(u,.101,z,.449,.084,.449,ink,.08*i)
+      for(let j=0;j<6;j++)w.cyl(u,.194+j*.106,z,.16-j*.023,.183-j*.023,.108,j%2?'#ffe786':ink,10)
+    }
+  }
   for(let s of [-1,1]){
-      for(let k=0;k<4;k++){
-        const x=s*(1.7+k*1.16)
-        w.wall(x,.55,102,.258,1.011,1.927,'#d4d5d2',0,'brushed')
-        w.box(x,1.072,102,.26,.079,1.939,'#282b30')
-        w.box(x,1.112,102,.135,.019,1.823,'#f7c442')
-        w.box(x,1.134,102.716,.208,.068,.331,'#1f3134')
-        w.box(x,1.172,102.718,.109,.015,.173,'#4ac09e',0,'light')
-        if(k<3)w.box(x+.153*s,.678,101.754,.045,.616,.821,'#8bb8bf',0,'glass')
-      }
-      for(let z of [94,96.5,100,104.3]){
-        let x=s*3.52
-        w.box(x,.102,z,.46,.095,.46,'#223247')
-        for(let i=0;i<5;i++)w.cyl(x,.208+i*.135,z,.161-i*.03,.191-i*.03,.139,i%2?'#f9f8e9':'#175ba5')
-      }
+    for(let i=1;i<=8;i++)w.box(s*10,.76+i*.656,103.255,7.368,.015,.012,'#4b2727')
+    for(let i=-2;i<=2;i++)w.box(s*10+1.38*i,3.399,103.256,.013,5.291,.014,'#4b2727')
     w.wall(10*s,3.51,102,7.4,7.05,2.5,'#673838',0,'granite')
     w.box(10*s,.36,102,7.58,.72,2.66,'#472e2e')
     w.cyl(5.91*s,3.36,102,.36,.36,6.72,'#6a4333',16,'metal')
@@ -527,8 +630,10 @@ function gate(w){
     palm(w,16.3*s,109,10.6)
     w.wall(s*22.4,1.16,103,16.8,2.32,.4,'#eee3d3',0,'tiles')
     for(let i=0;i<=4;i++)w.box((14+i*4.2)*s,1.26,103,.54,2.52,.66,C)
-    for(let j=0;j<3;j++)w.box(-10.01,5.36-j*.58,103.29,4.68,.06,.05,'#d0a183')
   }
+  w.box(-6.852,2.528,103.296,.85,.493,.076,'#ede4d7')
+  w.sign('中山大道西',-6.852,2.638,103.347,.793,.19,'#fff','#2263a9')
+  w.sign('1 号',-6.852,2.433,103.347,.793,.25,'#fff','#2263a9')
   w.box(0,6.58,102,27.45,.96,2.6,'#673838',0,'granite')
   w.box(0,7.14,102,27.56,.17,2.76,P)
   for(let k=-10;k<=10;k++)w.box(k,7.851,102.33,.039,1.34,.045,'#805c48')
@@ -548,36 +653,124 @@ function gate(w){
   })
   square(w)
 }
+// The east campus drive skirts the back of the stand. Mitred strips
+// keep the footways and gutters continuous through the two bends.
+function stadiumRoads(w){
+  const drive=(points,width,base,striped=false)=>{
+    const dirs=points.slice(1).map(([X,Z],i)=>{
+      const dx=X-points[i][0],dz=Z-points[i][1],l=Math.hypot(dx,dz)
+      return [dx/l,dz/l,l]
+    })
+    const offset=points.map(([x,z],i)=>{
+      const [dx,dz]=dirs[Math.max(0,i-1)],[tx,tz]=dirs[Math.min(i,dirs.length-1)]
+      const k=1/(1+dx*tx+dz*tz)
+      return [x,z,-(dz+tz)*k,(dx+tx)*k]
+    })
+    function band(left,right,y,col,mat){
+      const v=[],idx=[]
+      offset.forEach(([x,z,a,b],i)=>{
+        for(const d of [left,right])v.push(x+a*d,y,z+b*d)
+        if(i){const j=i*2;idx.push(j-2,j-1,j,j,j-1,j+1)}
+      })
+      const g=new T.BufferGeometry()
+      g.setAttribute('position',new T.Float32BufferAttribute(v,3))
+      g.setIndex(idx);g.computeVertexNormals()
+      w.add(g,0,0,0,1,1,1,col,0,mat)
+    }
+    const h=width/2
+    band(-h,h,base,striped?'#888986':'#c2b9a9','stone')
+    for(const s of [-1,1]){
+      band(s*h-.056,s*h+.056,base+.004,'#797265','granite')
+      if(striped){
+        band(s*(h+.385)-.325,s*(h+.385)+.325,base+.003,'#c6c0b5','stone')
+        band(s*(h-.28)-.039,s*(h-.28)+.039,base+.006,'#f7e7c8','plain')
+      }
+    }
+    if(striped)dirs.forEach(([dx,dz,l],i)=>{
+      const [x,z]=points[i]
+      for(let j=2;j<l-1;j+=5){
+        const Z=z+j*dz
+        if(Math.abs(Z+66)>5)w.box(x+j*dx,base+.004,Z,2.06,.003,.093,'#efe2b0',Math.atan2(-dz,dx))
+      }
+    })
+  }
+  drive(northRoad,5.38,.032,true)
+  drive(westRoad,6,.024)
+  drive(scienceWalk,6.08,.039)
+  drive([[87,-157],[96,-158],[128,-158]],4.06,.026)
+  drive([[84.5,-191],[143,-191]],4.5,.027)
+  for(let i=-4;i<=4;i++)w.box(56+i*.51,.044,-72.4,.293,.006,2.34,'#e8e3d9',-.1)
+  for(const [x,z] of [[60.05,-74],[53.45,-92],[80.79,-121],[91,-152],[89,-177],[79.75,-196],[78,-222],[-58.55,-69.9],[-87,-87]])pole(w,x,z)
+  const seed=w.seed
+  for(const [x,z,r] of [[74,-120,3.7],[78,-136,3.7],[79,-168,3.5],[78,-181,4.1],[74,-196,4.4],
+    [69,-205,4],[94,-166,3.6],[99,-148,4.8],[96,-127,5.2],[95,-113,4],[82,-108,4],
+    [88,-101,4],[99,-121,3.46],[-73,-100,4],[-85,-97,4.5],
+    [-91,-98,4],[-77,-83,4],[-69,-82,4],[-65,-86,3.2],[-75,-111,4]])tree(w,x,z,r,false,false)
+  w.seed=seed
+}
 export function grounds(w){
   w.group('场地')
   w.box(0,-.23,-35,441,.4,423,'#83a653',0,'grass')
-  for(let [x,z,a,d] of [[0,-34,124,8],[0,87,190,8],[-56,25,10,132],[56,25,10,132],[-85,14,55,8],[111,13,114,8],[81,-20,51,9],[78,53,42,8],[0,-61,110,5],[-87,-41,58,84],[-95,56,67,49],[-90,16,46,31],[123,-77,99,52],[142,57,115,47],[135,-5,117,90],[121,-166,67,122]]){
+  for(let [x,z,a,d] of [[0,-34,124,8],[0,87,190,8],[-56,25,10,132],[56,25,10,132],[-85,14,55,8],[111,13,114,8],[81,-17.5,51,9],[78,53,42,8],[0,-61,110,5],[-87,-41,58,84],[-95,56,67,49],[-90,16,46,31],[134.75,-77,75.5,52],[142,57,115,47],[145.75,-5,95.5,90],[121,-166,67,122]]){
     w.box(x,-.026+(w.rand()*.008),z,a,.076,d,'#c5bdac',0,'stone')
   }
-  w.box(70,-.019,-126,9,.062,201,'#bebeb3',-.15,'stone')
+  stadiumRoads(w)
   for(let s of [-1,1]){
     for(let i=0;i<9;i++){
-      const z=-29+i*14
-      if(Math.abs(z-14)>4&&!(s<0&&i===0))tree(w,s*62.74,s<0&&i===4?25.25:z,3.66,i===4||i===7)
-      if(i>0&&i<8)plantBed(w,59.86*s,.022,s<0&&i===4?23.7:z,1.09,4.5,27,9)
-      pole(w,51.36*s,z)
+      const z=i===1?-10.51:-29+i*14
+      if(s<0){
+        // The west side is planted by westAvenue. Preserve the layout stream.
+        if(i!==0&&i!==3)for(let k=0;k<226;k++)w.rand()
+        continue
+      }
+      if(Math.abs(z-14)>4)tree(w,62.74,z,3.66,i===4||i===7)
+      if(i>0&&i<8)plantBed(w,59.86,.022,z,1.09,4.5,27,9)
+      pole(w,51.36,z)
     }
     for(let j=0;j<7;j++){
-      tree(w,s*(29.41+j*4.26),61,(j===0?1.71:3.4)+w.rand()*1.2,j===3)
+      tree(w,s<0&&j===6?-47.62:s*(29.41+j*4.26),s<0&&j===6?65.7:61,(j===0?1.71:3.4)+w.rand()*1.2,j===3)
       tree(w,s*(25.62+j*3.79),78.5,3.4+w.rand(),false,false)
     }
-    for(let j=0;j<3;j++)palm(w,s*52,11+j*9,7.5)
+    if(s===1)for(let j=0;j<3;j++)palm(w,52,11+j*9,7.5)
+    else for(let j=0;j<144;j++)w.rand()
   }
-  for(let z of [-22.9,8.22,40.23])for(let i=0;i<8;i++)tree(w,104+10*i,z,3.3,i%3===0,false)
-  for(let j=-5;j<=5;j++)if(j!==0)tree(w,Math.abs(j)===3?9.17*j:10*j,j<0&&j>-5?-62.54:-63.6,2.98,false,false)
-  for(let t of [-58,-44,-7,1,21,36,68])tree(w,80,t,4.23,t===-44)
+  for(let z of [-22.9,8.22,40.23])for(let i=0;i<8;i++){
+    if(z===-22.9&&i===0)tree(w,138.1,-20.47,4.96,false,false)
+    else if(z===-22.9&&i===2)tree(w,124,-23.397,2.89,false,false)
+    else tree(w,104+10*i,z,3.3,i%3===0,false)
+  }
+  const beforeGarden=w.seed
+  for(let i=0;i<6;i++)tree(w,124+10*i,-12.11,3.36,false,false)
+  w.seed=beforeGarden
+  for(const [x,z] of [[-94,-86],[-39,-64.5],[-81,-110],[-80,-97],[-70,-93],[16,-62.44],[22.68,-62.78]])tree(w,x,z,2.98,false,false)
+  // Preserve the layout seed for unrelated districts after moving five trees.
+  for(let i=0;i<3*26+2*226;i++)w.rand()
+  for(let t of [-7,1,21,36,68])tree(w,80,t,4.23)
   for(let i=0;i<8;i++)tree(w,-125,25-9*i,4.8,false,false)
   for(let i=0;i<7;i++)tree(w,-89+i*13,118,3.2,false,false)
   w.group('校界')
   boundary.forEach(([x,z],i)=>{
     let [X,Z]=boundary[(i+1)%boundary.length],len=Math.hypot(X-x,Z-z)
-    w.wall((x+X)/2,1.18,(z+Z)/2,len+.4,2.36,.52,'#d6cbb5',Math.atan2(z-Z,X-x),'tiles')
-    for(let j=0;j<len;j+=11)if(i!==1||j<=57||j>=109)tree(w,x+(X-x)*j/len,z+(Z-z)*j/len,4+w.rand()*2,false,false)
+    const gap=i===1?11.63:i===2?84.02:0,angle=Math.atan2(z-Z,X-x)
+    if(!gap)w.wall((x+X)/2,1.18,(z+Z)/2,len+.4,2.36,.52,'#d6cbb5',angle,'tiles')
+    else w.at(x,z,angle,()=>{
+      for(const [a,b] of [[0,gap-4],[gap+4,len]])w.wall((a+b)/2,1.18,0,b-a+.2,2.36,.52,'#d6cbb5',0,'tiles')
+      for(const s of [-1,1]){
+        w.wall(gap+s*4,1.55,0,.91,3.1,.98,'#c1896d',0,'tiles')
+        w.box(gap+s*4,3.15,0,1.09,.171,1.13,P)
+        w.box(gap+s*4,3.34,0,.4,.28,.39,'#f3e3b9',0,'light')
+      }
+      // The perimeter gates mark the playable boundary, as at the front entrance.
+      for(let j=0;j<=47;j++)w.box(gap+(j-23.5)*.15,1.01,0,.048,2,.06,'#445256')
+      for(let y of [.22,1.63,1.84])w.box(gap,y,0,7.27,.083,.075,'#4b5c64')
+      w.hit(gap,1,0,7.34,2,.11)
+      w.sign(i===1?'西 门':'北 门',gap+4,1.88,.509,.8,.52,'#f4c980','#724c37')
+    })
+    for(let j=0;j<len;j+=11)if(i!==1||j<=57||j>=109){
+      // Preserve the campus planting sequence when a gate replaces a tree.
+      if(gap&&Math.abs(j-gap)<=7){for(let k=0;k<27;k++)w.rand();continue}
+      tree(w,x+(X-x)*j/len,z+(Z-z)*j/len,4+w.rand()*2,false,false)
+    }
   })
   gate(w);garden(w)
   w.group('天际线')
@@ -592,7 +785,7 @@ export function grounds(w){
       w.box(0,-.01,s*(width/2-.31),len,.012,.19,'#fff5dc')
     }
   })
-  street(0,144,.188,760,21);street(-180,33,1.143,695,16)
+  street(0,144,.188,760,21);street(-217.4,92.7,1.143,394,26)
   street(213,-49,pi/2,618,12,false);street(0,-259,0,724,18)
   for(let i=-6;i<=6;i++)w.box(i*.86,.001,144,.43,.017,21.5,'#ebe9e2',.188)
   for(let i=0;i<40;i++){
@@ -613,8 +806,8 @@ export function grounds(w){
     w.at(r*sin(a),r*cos(a)-27,a,()=>{
       w.box(0,h*.5,0,width,h,22,w.pick(['#b6b6b7','#c3b5a8','#b4c2ce','#bdbfc2']))
       w.box(0,h+1,0,width*.77,3,15,'#92a7ae')
-      for(let k=3;k<h;k+=4.35)w.box(0,k,-11.1,width*.96,2.31,.2,'#65839b')
-      for(let j=-1;j<=1;j++)w.box(j*width*.34,h*.5,-11.38,width*.067,h,.76,'#e6d7c6')
+      for(let k=3;k<h;k+=4.35)w.box(0,k,-11.146,width*.96,2.31,.25,'#65839b')
+      for(let j=-1;j<=1;j++)w.box(j*width*.34,h*.5,-11.428,width*.067,h,.714,'#e6d7c6')
     })
   }
 }

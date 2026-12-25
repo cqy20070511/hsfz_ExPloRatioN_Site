@@ -1,12 +1,14 @@
 import * as T from 'three'
 
-// The visit footage shows both displays but does not establish their locations.
-// Their placements and the anonymous profiles are interpretive.
+// Retain the separate four-profile exhibit beside the west garden.
 export function displays(w){
   w.group('图书馆 · 奖杯柜')
   w.elevate(2.4,()=>w.at(-76.06,8.15,-Math.PI/2,()=>trophies(w)))
   w.group('西校道 · 浮雕墙')
-  w.at(-66.8,50.1,Math.PI/2,()=>reliefs(w))
+  w.at(-66.8,65.7,Math.PI/2,()=>reliefs(w))
+  const seed=w.seed
+  courtRelief(w)
+  w.seed=seed
 }
 
 const sides=[-1,1],pi=Math.PI,uv={x:0,y:0,w:1,h:1}
@@ -154,10 +156,53 @@ function reliefs(w){
   }
 }
 
-function portrait(w,i){
-  const dir=i<2?1:-1,base=i%2===0?.937:.876
-  const clay=['#ad5f3b','#bd7146','#a85a38','#b16b4a'][i]
-  const mid='#9e5033',shadow='#80432f',bright='#c78054',edge='#dd9363'
+// The southern sight line from the glazed crossing ends at this frieze.
+function courtRelief(w){
+  w.group('西校道南端 · 智慧之光')
+  w.at(-53.04,92.18,pi,()=>{
+    w.wall(0,1.585,0,12.5,3.07,.344,'#92938f',0,'granite')
+    for(let i=0;i<10;i++)for(let j=0;j<5;j++){
+      const x=-5.625+1.25*i,y=.51+.579*j
+      w.box(x,y,.174,1.243,.569,.082,['#c6bdb5','#c1bcb9','#bfbcb9','#cac1bd'][(i*3+j)%4],0,'granite')
+    }
+    for(let j=0;j<2;j++)for(let i=0;i<9;i++){
+      const x=(i-4)*1.345+(j-.5)*.59
+      if(j===0&&i===5)continue
+      const k=(5*i+2*j)%4
+      w.at(x,.218,0,()=>w.elevate(.85+j*.953+.112*Math.sin(i*7.65),()=>portrait(w,k,.498,true)))
+    }
+    w.box(1.03,1.17,.238,1.78,.627,.066,'#aba29c',0,'stone')
+    w.sign('智 慧 之 光',1.03,1.175,.282,1.693,.438,'#ffebbb')
+    w.wall(0,.25,.657,12.56,.456,.87,'#424c51',0,'granite')
+    for(let j=0;j<69;j++){
+      const x=(j-34)*.177
+      w.bush(x,.592,.623,.233,.177,.243,['#768c3b','#a0b844','#96a73a'][j%3])
+      w.bush(x,.56,.874,.157,.14,.141,j%3?'#617c33':'#84973c')
+    }
+    w.box(0,.009,1.876,13.38,.044,3.79,'#b6afa2',0,'stone')
+    for(const x of [-1.02,2.03,5.68]){
+      w.at(x,9.52,0,()=>{
+        for(const k of sides)for(const t of sides){
+          w.ball(k*.36,.115,t*.318,.068,.072,.053,'#34312d')
+          w.box(k*.452,.524,t*.379,.08,.694,.079,'#a56c3e',0,'wood')
+        }
+        w.wall(0,.527,0,.932,.669,.779,'#c58b4f',0,'oak')
+        for(let k=0;k<6;k++)w.box(0,.234+k*.111,.395,.84,.014,.013,'#855330')
+        w.box(0,.877,0,.987,.075,.826,'#d69b5b',0,'oak')
+        for(let j=0;j<24;j++){
+          const u=.317*Math.cos(j*2.4),v=.266*Math.sin(j*2.4),y=1.09+.09*Math.cos(j*2.71)
+          w.bush(u,.953,v,.154,.142,.141,j%2?'#425c37':'#58743e')
+          w.bush(u,y,v,.077,.076,.073,['#d93446','#ed6960','#f7ccb9'][j%3])
+        }
+      })
+    }
+  })
+}
+
+function portrait(w,i,scale=1,red=false){
+  const dir=i<2?1:-1,base=red?0:i%2===0?.937:.876
+  const clay=red?'#9c493d':['#ad5f3b','#bd7146','#a85a38','#b16b4a'][i]
+  const mid=red?'#7e372f':'#9e5033',shadow=red?'#61342e':'#80432f',bright=red?'#b25a49':'#c78054',edge=red?'#cd6955':'#dd9363'
   const male=i===0||i===2,old=i===0
   const sculpt=(points,depth,col,bevel=.009)=>{
     const shape=new T.Shape()
@@ -165,12 +210,12 @@ function portrait(w,i){
     shape.closePath()
     const g=new T.ExtrudeGeometry(shape,{depth,steps:1,bevelEnabled:true,
       bevelSize:bevel,bevelThickness:bevel*1.25,bevelSegments:1})
-    w.add(g,0,base,0,1,1,1,col,0,'granite')
+    w.add(g,0,base,0,scale,scale,scale,col,0,'granite')
   }
   const sculptLine=(points,z,r,col)=>{
     for(let j=1;j<points.length;j++){
       const [x1,y1]=points[j-1],[x2,y2]=points[j]
-      w.beam(x1*dir,y1+base,z,x2*dir,y2+base,z,r,col,5)
+      w.beam(x1*dir*scale,y1*scale+base,z*scale,x2*dir*scale,y2*scale+base,z*scale,r*scale,col,5)
     }
   }
   // Raised silhouettes are constructed from overlapping bevelled planes,
@@ -220,5 +265,5 @@ function portrait(w,i){
   sculptLine([[-.644,.117],[-.539,.373],[-.423,.463]],.127,.019,mid)
   sculptLine([[-.512,.096],[-.461,.22],[-.318,.373]],.129,.012,bright)
   sculptLine([[.477,.119],[.397,.313],[.299,.412]],.13,.014,mid)
-  w.box(0,base-.019,.063,1.505,.067,.195,shadow,0,'granite')
+  if(!red)w.box(0,base-.019,.063,1.505,.067,.195,shadow,0,'granite')
 }

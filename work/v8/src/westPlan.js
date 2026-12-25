@@ -3,6 +3,8 @@
 export const plaza=2.229,reading=2.469
 const clamp=t=>Math.max(0,Math.min(1,t))
 export function westHeight(x,z,last){
+  if(z>1.12&&z<=28.8&&x<=-73.28&&x>=-74.93)return reading-.24*clamp((z-27.93)/.87)
+  if(z>=-1.08&&z<=1.12&&x<=-65.81&&x>=-75.05)return .069+2.4*clamp((-65.81-x)/8.16)
   if(x>-67.45||x< -124.1||z<1.85||z>83)return null
   if(z<28.8 && x<=-74.9&&x>=-113.1) return plaza+.24*clamp((28.8-z)/.8)
   if(x>=-74 && z>=28.8 && z<=37.8)return .069+2.16*clamp((-67.5-x)/6.5)
@@ -23,6 +25,10 @@ export function westHeight(x,z,last){
   return plaza+l*3.8
 }
 export function westPlace(x,z,y){
+  if(z>=-1.08&&z<=1.12&&x<=-65.81&&x>=-75.05)return ['图书馆 · 北侧台阶',-1]
+  if(x<=-43&&z>=28.76&&z<=37.84&&x>=-67.45)return ['西校道 · 玻璃雨棚',-1]
+  if(x>=-61.3&&x<=-50.8&&z>1.4&&z<26.8)return ['西校道 · 宣传栏',-1]
+  if(x>=-61.5&&x<=-46.35&&z>81.5&&z<=92.5)return ['西校道 · 智慧之光',-1]
   if(x>-60||z<1||z>85)return
   if(x>=-113.15&&x<=-74.88&&z>=1.85&&z<=28.06)return [x> -89.4&&z>18?'图书馆 · 入馆大厅':'图书馆 · 阅览室',6]
   if(x>=-74&&x<=-67.5&&z>=28.8&&z<=37.8)return ['图书馆 · 大台阶',-1]

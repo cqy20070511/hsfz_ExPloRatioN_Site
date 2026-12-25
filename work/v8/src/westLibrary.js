@@ -28,6 +28,8 @@ function glazing(w){
   }
   const texture=new T.CanvasTexture(cv);texture.colorSpace=T.SRGBColorSpace
   w.materials['westGlass']=new T.MeshBasicMaterial({name:'West curtain • exterior',vertexColors:true,map:texture,transparent:true,opacity:.36,depthWrite:false})
+  const blue=w.materials['长窗蓝玻璃']=w.materials.westGlass.clone()
+  blue.name='长窗蓝玻璃';blue.color.set('#629cd8');blue.opacity=.85
   w.materials['clearDoor']=new T.MeshBasicMaterial({name:'West curtain • clear',vertexColors:true,transparent:true,opacity:.13,depthWrite:false,side:T.DoubleSide})
 }
 export function portal(w,x,z,rot,width,top,trim=ink){
@@ -69,18 +71,19 @@ export function librarySkin(w){
     // The glass apron wraps the corner. Upper white bays are recessed.
     b(-94,6.39,15,37.78,3.78,25.82,'#325371',0,'glass')
     b(-94,8.36,15,38.34,.25,26.24,ink,0,'brushed')
-    for(const [x,z,l,r,n] of [[-75,15,26,H,16],[-94,2,38,pi,21],[-113,15,26,-H,16],[-99.7,28,26.6,0,15],[-78.55,28,7.1,0,4]])
+    for(const [x,z,l,r,n] of [[-75,15,26,H,21],[-94,2,38,pi,21],[-113,15,26,-H,16],[-99.7,28,26.6,0,15],[-78.55,28,7.1,0,4]])
       w.at(x,z,r,()=>{
         w.hit(0,3.9,0,l,8,.18)
         const dx=l/n
         for(let i=0;i<=n;i++){
           const u=dx*i-l/2
           b(u,4.2,0,.098,8.39,.187,ink,0,'brushed')
+          if(r===H)b(u,4.2,.114,.072,8.39,.096,'#aeb6b9')
           if(i===n)continue
           const a=u+dx*.5
-          w.add(sheet,a,4.2,.05,dx-.06,8.31,1,i%3?'#dfecff':'#ccdeeb',0,'westGlass',null,{x:i/n,y:0,w:1/n,h:1})
-          if(i%4===1||i%5===3){
-            for(let y of (i%4===1?[2.11,6.18]:[6.18])){
+          w.add(sheet,a,4.2,.05,dx-.06,8.31,1,i%3?'#dfecff':'#ccdeeb',0,r===H?'长窗蓝玻璃':'westGlass',null,{x:i/n,y:0,w:1/n,h:1})
+          if(r===H?(i===7||i===10):(i%4===1||i%5===3)){
+            for(let y of (r!==H&&i%4===1?[2.11,6.18]:[6.18])){
               w.tilt(a,y,.325,dx-.02,1.47,.076,ink,-.292)
               w.tilt(a,y+.011,.367,dx-.102,1.38,.02,y>4?'#93b7d3':'#6c90ab',-.292,0,'glass')
               for(const s of sides)w.beam(a+s*(dx/2-.104),y-.49,.08,a+s*(dx/2-.104),y-.54,.492,.021,alu)

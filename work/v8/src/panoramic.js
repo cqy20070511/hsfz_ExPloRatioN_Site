@@ -158,6 +158,9 @@ export function car(w,s,cab){
   // XZ stays in the same collision cells as the roof and door travel vertically.
   w.hit(s*C,3.226,L,3.97,.318,4.05)
   const ceiling=w.obstacles.at(-1)
+  // Clip the roof proxy to the five-pane curve. Its rectangular corners
+  // otherwise protrude into the free space outside the glass.
+  ceiling.contains=(x,z)=>inLift(Math.abs(x),z)
   w.hit(s*(C+2.005),1.56,L,.07,3.12,2.1)
   const innerDoor=w.obstacles.at(-1)
   return model=>{
@@ -175,14 +178,19 @@ export function car(w,s,cab){
   }
 }
 
-// Open the floors right through the roof, leaving two short splayed returns.
-// Their diagonal edges keep the sightline from both cars to the bridge clear.
+// The garden-facing strip is open in front of the curved lift shaft.
+// Only the cabin and the triangular return on the south side support feet.
+const returnX=26.47,returnWidth=1.68,returnZ=L+4.765,returnDepth=2.49
+export function onGallery(x,z){
+  if(x>=returnX+returnWidth)return true
+  return inLift(x,z)||(x>=returnX&&z>=returnZ-(x-returnX)*returnDepth/returnWidth)
+}
 export function gallery(w,s){
   w.wall(34.4*s,12,41.03,4.45,24,.24,'#e5d6ba',0,'tiles')
   w.wall(32.18*s,12,40.43,.245,24,1.27,'#e5d6ba',0,'tiles')
-  const len=Math.hypot(1.68,2.49),angle=Math.atan2(2.49,1.68)
+  const len=Math.hypot(returnWidth,returnDepth),angle=Math.atan2(returnDepth,returnWidth)
   for(let n of [1]){
-    const z=L+n*4.765,wedge=slab([[0,0],[1.68*s,0],[1.68*s,-2.49*n]])
+    const z=returnZ,wedge=slab([[0,0],[returnWidth*s,0],[returnWidth*s,-returnDepth*n]])
     w.at(27.31*s,L+n*3.52,s*n*angle,()=>{
       w.hit(0,14,0,len,20.7,.235)
       w.box(0,3.645,0,len+.22,.81,.527,'#dec3a0',0,'ceramic')
@@ -201,8 +209,8 @@ export function gallery(w,s){
     })
     for(let j=1;j<=6;j++){
       const Y=F*j
-      w.add(wedge,26.47*s,Y-.301,z,1,.299,1,'#b2cbc7',0,'floor')
-      if(j===6)w.add(wedge,26.47*s,Y-.005,z,1,.66,1,'#e0c8b1')
+      w.add(wedge,returnX*s,Y-.301,z,1,.299,1,'#b2cbc7',0,'floor')
+      if(j===6)w.add(wedge,returnX*s,Y-.005,z,1,.66,1,'#e0c8b1')
     }
   }
   for(let j=1;j<=6;j++){

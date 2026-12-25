@@ -1,4 +1,9 @@
 import * as T from 'three'
+import {backdrop,marquee,wood} from './festivalArt.js'
+import {registerGym} from './festivalShow.js'
+import {festivalRig} from './festivalRig.js'
+import {sportsPosters} from './festivalPosters.js'
+export {setGymShow,tickGymShow} from './festivalShow.js'
 
 const F=12.15, deck=13.345, gallery=18.25, pi=Math.PI
 const hall='体育馆 · 四楼礼堂', frame=new T.PlaneGeometry(), full={x:0,y:0,w:1,h:1}
@@ -34,61 +39,6 @@ function texture(width,height,draw) {
   const map=new T.CanvasTexture(a);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8
   return map
 }
-function art(c) {
-  // An original picture-book lion in a moonlit forest.
-  const oval=(x,y,w,h,col,a=0)=>{c.beginPath();c.ellipse(x,y,w,h,a,0,2*pi);c.fillStyle=col;c.fill()}
-  const path=(d,col)=>{c.fillStyle=col;c.fill(new Path2D(d))}
-  const grad=c.createLinearGradient(0,0,0,768);grad.addColorStop(0,'#0a6b77');grad.addColorStop(.64,'#43d8a4');grad.addColorStop(1,'#d6ec73')
-  c.fillStyle=grad;c.fillRect(0,0,1536,768)
-  oval(940,298,255,255,'#fbef9f')
-  for(let i=0;i<22;i++){
-    let x=64*i+6*i,y=135+80*Math.cos(i)
-    oval(x,y,18,585,'#00605d4f',Math.sin(i)*.23)
-    for(let j=0;j<7;j++)oval(x+50*Math.sin(i*j),y-31*j,103,47,j%2?'#145e5c':'#07806d',Math.cos(j*i))
-  }
-  for(let i=0;i<19;i++)oval(98*i,737+Math.sin(i)*66,189,110,'#219b72')
-  oval(845,738,685,91,'#aed363')
-  oval(780,702,433,27,'#608f51')
-  c.strokeStyle='#a44823';c.lineWidth=15;c.lineCap='round'
-  c.stroke(new Path2D('M610 517 Q304 640 312 388 Q323 292 258 281'))
-  oval(257,278,47,19,'#72323a',.5)
-  for (let x of [520,645,845,923]){
-    oval(x,593,42,98,'#d87933',.08)
-    oval(x+17,683,60,22,'#ffe2a2')
-  }
-  oval(705,505,247,124,'#ffab33',-.09)
-  oval(547,510,88,108,'#ffad36')
-  oval(860,372,219,234,'#622938')
-  for(let i=0;i<19;i++){
-    const t=i*2*pi/19
-    oval(857+165*Math.cos(t),359+184*Math.sin(t),83,60,i%3?'#763136':'#903634',t+.48)
-    oval(861+134*Math.cos(t),348+165*Math.sin(t),76,44,'#b34229',t+.38)
-  }
-  oval(970,344,151,141,'#ffa631')
-  oval(880,227,50,52,'#ffcb53');oval(882,231,30,34,'#e67257')
-  oval(1050,410,77,82,'#fff1c4',-.8)
-  oval(1070,401,66,61,'#6b2035')
-  oval(1094,442,55,25,'#ed5143',.55)
-  oval(1090,362,87,46,'#fff1c4')
-  oval(1143,330,43,25,'#3f2634',-.25)
-  oval(1026,289,19,26,'#3f2634');oval(1033,280,7,7,'#fffde0')
-  oval(1019,247,33,9,'#6d2936',-.36)
-  path('M964 195 Q941 121 876 138 Q946 191 861 174 Q894 236 964 195','#8c3231')
-  for(let i=0;i<5;i++)oval(1052+Math.sin(i*2)*20,360+Math.cos(i*2)*12,3,3,'#763b2b')
-  for(const s of sides){
-    c.save();if(s<0){c.translate(1536,0);c.scale(-1,1)}
-    for(let i=0;i<13;i++){
-      const x=19*i,y=360+i*33
-      oval(x,y,58,149,i%2?'#10596a':'#0b7665',-.54)
-      oval(x+7,y,5,122,'#36af7a',-.54)
-    }
-    for(let i=0;i<19;i++)oval(36*i,764-26*Math.cos(i*2),33,87,i%3?'#0a7566':'#289f64',Math.sin(i))
-    c.restore()
-  }
-  c.font='bold 122px serif';c.fillStyle='#fff8bc'
-  c.fillText('♫',1194,294);c.fillText('♪',1294,187)
-  for(let i=0;i<145;i++)oval(748+725*Math.sin(i*3.35),382+355*Math.cos(i*1.852),2+i%3,2+i%3,'#fff8bd8f')
-}
 function school(c) {
   c.fillStyle='#7bcafa';c.fillRect(0,0,1536,768)
   for(let i=0;i<70;i++){
@@ -109,47 +59,6 @@ function school(c) {
     c.strokeStyle='#10614d';c.lineWidth=19
     for(let j=0;j<16;j++){c.beginPath();c.moveTo(x+24,366);c.quadraticCurveTo(x+98*Math.sin(j*2),236+106*Math.cos(j),x+163*Math.sin(j*2),340+145*Math.cos(j));c.stroke()}
   }
-}
-function wood(c){
-  let seed=915
-  const rand=()=>((seed=Math.imul(seed,16807)>>>0)/4294967296)
-  for(let j=0;j<91;j++){
-    let y=j*9
-    for(let x=-90*rand();x<2048;){
-      const d=45+90*rand()
-      c.fillStyle='hsl('+(12+rand()*13)+' 59% '+(38+rand()*25)+'%)';c.fillRect(x,y,d+.5,9)
-      for(let i=0;i<12;i++){c.fillStyle=rand()>.5?'#3c201834':'#ffe4bd30';c.fillRect(x+rand()*d,y+rand()*8,rand()*31,.8)}
-      c.fillStyle='#411e284f';c.fillRect(x,y,d,.68);x+=d
-    }
-  }
-  c.globalCompositeOperation='screen'
-  for(const [x,y,r,hue] of [[625,542,253,'#975aff'],[1100,597,272,'#ff9c8e'],[808,617,217,'#ffcbd3'],[1367,491,272,'#7080ff'],[959,463,181,'#6984fa']]){
-    const g=c.createRadialGradient(x,y,12,x,y,r);g.addColorStop(0,hue);g.addColorStop(1,'transparent')
-    c.fillStyle=g;c.fillRect(x-r,y-r,r*2,r*2)
-  }
-}
-// This material keeps the exported GLB in performance mode, with no overlapping screens.
-const shows=new WeakMap()
-export function setGymShow(model,on=true){
-  const group=model.getObjectByName(hall),state=shows.get(model)
-  if(!group||!state)return
-  state.display.map=on?state.art:state.school
-  state.stage.color.set(on?'#ffffff':'#fae6c8')
-  if(!state.fx){
-    const fx=state.fx=new T.Group();group.add(fx);fx.position.set(-84-1.4*cos,F,-42-1.4*sin);fx.rotation.y=-.34;fx.scale.set(.79,1,.79)
-    const mesh=new T.CylinderGeometry(.1,1.9,1,32,1,true)
-    for(let i=0;i<8;i++){
-      const a=new T.Vector3((i-3.5)*2.06,9.13,i%2?-26.95:-22.5)
-      const b=new T.Vector3(a.x*.78,1.2,-24.61+Math.sin(i)*1.53)
-      const m=new T.ShaderMaterial({transparent:true,depthWrite:false,blending:T.AdditiveBlending,
-        uniforms:{tint:{value:new T.Color([0x409bff,0xab79ff,0xff84c7,0x6296ff][i%4])}},
-        vertexShader:'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-        fragmentShader:'uniform vec3 tint;varying vec2 u;void main(){gl_FragColor=vec4(tint,.045+.34*pow(u.y,3.));}'})
-      const beam=new T.Mesh(mesh,m);beam.position.lerpVectors(a,b,.5);beam.scale.y=a.distanceTo(b)
-      beam.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),a.sub(b).normalize());fx.add(beam)
-    }
-  }
-  state.fx.visible=on
 }
 export function auditorium(w) {
   w.group(hall)
@@ -214,9 +123,9 @@ export function auditorium(w) {
     for(const y of [4.77,5.4])rod(11.86*s,y,23.91,17.62*s,y,23.91,.048,steel)
     // The stage wings return above the eastern doors. Their soffits are lit,
     // so the passage stays apparent from both entry corridors.
-    box(s*15.12,4.205,-19.63,5.53,.37,5.68,'#e9bb7a','wood')
-    box(s*15.12,4.08,-16.83,5.59,.42,.12,'#92492d','wood')
-    for(let j=0;j<2;j++)glow(s*15.12,3.997,-18.38-2.06*j,2.64,.055,.185,'#ffedc1')
+    box(s*15.12,3.84,-21.12,5.53,.29,2.23,'#ad754d','wood')
+    box(s*15.12,3.78,-20.02,5.59,.32,.12,'#693c2d','wood')
+    glow(s*15.12,3.67,-20.89,2.64,.055,.185,'#ffedc1')
     glow(15.12*s,4.001,25.58,2.56,.047,.185,'#fff0cf')
   }
   for(let i=0;i<8;i++){
@@ -229,9 +138,12 @@ export function auditorium(w) {
   }
   for(const y of [4.41,5.06,5.51])rod(-17.5,y,25.72,17.5,y,25.72,.047,steel)
   row(28,1.25,x=>rod(x,4.25,25.72,x,5.52,25.72,.039,steel))
-  text('培 养 为 民 族 复 兴 而 努 力 学 习 的 现 代 人',0,4.84,25.59,27.52,1.29,'#ffe4a1','#bd1834',pi)
+  text('培 养 为 民 族 复 兴 而 努 力 学 习 的 时 代 新 人',0,4.84,25.59,27.52,1.29,'#ffe4a1','#bd1834',pi)
   row(5,6.8,x=>{
-    glow(x,9.45,33.56,4.99,3.43,.075,'#b2e5ea')
+    box(x,9.45,33.56,4.99,3.43,.075,'#6893b1','light')
+    for(const s of sides)for(let k=0;k<4;k++){
+      box(x+s*(2.35-.122*k),9.39,33.32-.044*(k%2),.15,3.48,.12,k%2?'#435e69':'#7296a7')
+    }
     for(let j=-2;j<=2;j++)box(x+j*1.21,9.44,33.47,.096,3.48,.157,'#f6e1bf')
     box(x,9.76,33.47,5,.09,.157,'#f6e1bf')
   })
@@ -254,33 +166,17 @@ export function auditorium(w) {
     for(const y of [12.53,13.96])rod(x,y,-33,x,y,33,.066,j%4===0?'#b73529':steel)
     row(13,4.84,z=>rod(x,12.53,z-2.42,x,13.96,z+2.42,.044,steel))
   })
-  // A single atlas for four original sports posters.
-  const posters=texture(1024,384,c=>{
-    for(let i=0;i<4;i++){
-      c.save();c.translate(256*i,0)
-      c.fillStyle=['#ffc69e','#b5dfec','#f0e2b6','#d2cbeb'][i];c.fillRect(0,0,256,384)
-      c.strokeStyle='#ffffff87';c.lineWidth=5
-      for(let k=0;k<10;k++){c.beginPath();c.moveTo(0,189+19*k);c.lineTo(256,36+21*k);c.stroke()}
-      c.font='bold 35px Microsoft YaHei';c.fillStyle='#6d342b';c.textAlign='center'
-      c.fillText(['勇于拼搏','团结互助','超越自我','强身健体'][i],128,62)
-      c.translate(132,220);c.rotate(-.24+i*.5);c.strokeStyle='#303a62';c.lineWidth=6
-      c.fillStyle=['#f48c38','#faf9f7','#a1ca4c','#fff1a1'][i]
-      c.beginPath();c.arc(0,0,87,0,2*pi);c.fill();c.stroke()
-      const seams=[
-        'M-87 0H87 M0 -87V87 M-55 -67Q27 0 -55 67 M55 -67Q-27 0 55 67',
-        'M0 -29L28 -9L18 24H-18L-28 -9Z M0 -29V-69 M28 -9L68 -22 M18 24L43 59 M-18 24L-43 59 M-28 -9L-68 -22 M-32 -81L0 -69L32 -81 M67 -54L68 -22L87 4 M74 46L43 59L32 80 M-74 46L-43 59L-32 80 M-67 -54L-68 -22L-87 4',
-        'M-61 -61C-7 -13 -7 13 -61 61 M61 -61C7 -13 7 13 61 61',
-        'M0 0Q0 -48 61 -61 M0 0Q-39 32 -78 -35 M0 0Q46 21 5 87 M-30 14Q-46 -28 27 -82 M-34 80Q8 2 -60 8 M8 -34Q52 -26 49 72'
-      ]
-      c.stroke(new Path2D(seams[i]))
-      if(i===1){c.fillStyle='#303a62';c.fill(new Path2D('M0 -29L28 -9L18 24H-18L-28 -9Z'))}
-      c.restore()
-    }
-  })
+  const posters=texture(1536,576,sportsPosters)
   display('球馆海报',posters)
+  row(3,9.9,(x,i)=>{
+    box(x,12.72,33.53,3.93,2.86,.11,cream)
+    w.add(frame,x,F+12.72,33.45,3.78,2.71,1,'#fff',pi,'球馆海报',null,{x:i*.25+.001,y:.14,w:.248,h:.79})
+  })
   for(const s of sides) {
     // Two real entrances per side, leaving the west seating overhang and east stage flank open.
     wall(18.02*s,8.82,0,.29,11.05,68,orange)
+    row(98,.504,z=>box(s*17.865,8.25,z+2,.022,9.48,.016,'#b96a39'))
+    for(const h of [3.41,9.68,12.21])box(17.84*s,h,2,.063,.056,49.46,'#bd6336')
     for(const [lo,hi] of [[-34,-20.25],[-16.85,23.75],[27.15,34]]){
       wall(18.02*s,1.645,(lo+hi)/2,.29,3.29,hi-lo,orange)
       wall(17.81*s,1.22,(lo+hi)/2,.18,2.44,hi-lo,navy)
@@ -323,14 +219,36 @@ export function auditorium(w) {
       }
     }
   }
+  // Retractable lower bank between the last folding chairs and the gallery.
+  // Leave a continuous passage to both rear exits behind the last riser.
+  for(const s of sides)for(const bank of [4.77,12.86]){
+    const x=bank*s
+    w.hit(x,F+1.38,21.92,6.64,2.76,4.6,0,false)
+    w.obstacles.at(-1).noVault=true
+    for(let i=0;i<5;i++){
+      const y=.28+.443*i,z=20.08+i*.92
+      box(x,y/2,z,6.64,y,.92,'#172548')
+      box(x,y-.03,z,6.65,.06,.927,'#a98162')
+      row(9,.724,(dx,k)=>{
+        const c=i===2?'#ad2237':'#205892'
+        box(x+dx,y+.225,z,.645,.278,.59,c)
+        box(x+dx,y+.49,z+.29,.645,.45,.125,c)
+      })
+      for(const t of sides){
+        rod(x+t*3.3,y,z,x+t*3.3,y+.91,z,.033,steel)
+        if(i)rod(x+t*3.3,y+.91,z,x+t*3.3,y+.467,z-.92,.037,steel)
+      }
+    }
+  }
   // Temporary blue folding chairs in four banks with a clear central and cross aisle.
   for(const s of sides)for (const bank of [4.77,12.86])for(let j=0;j<16;j++){
     const z=-12.7+j*1.77+(j>=8?2.73:0),x=bank*s
     w.hit(x,F+.49,z,6.43,.98,.82,0,false)
     row(8,.806,(dx,k)=>{
-      const c=(j+k)%3?'#1360ae':'#196ab9'
+      const c=j%7===3?'#a51f32':j%7===5?'#12847e':(j+k)%3?'#134984':'#1c5e98'
       box(x+dx,.473,z,.559,.097,.528,c)
       w.seat(x+dx,F+.5215,z,pi,'礼堂座')
+      w.seats.at(-1).hall=[x+dx,z]
       w.tilt(x+dx,F+.811,z+.27,.568,.349,.101,c,-.105)
       for(const t of sides){
         w.tilt(x+dx+.224*t,F+.363,z+.083,.036,.813,.035,steel,-.51)
@@ -343,20 +261,43 @@ export function auditorium(w) {
   box(0,up/2,-27.375,35.8,up,12.85,'#9a583e','wood')
   for(const s of sides){
     w.hit(10.33*s,F+up/2,-21.01,15.16,up,.119)
-    box(10.31*s,.59,-20.93,15.09,1.034,.046,'#ddaa64')
-    glow(10.34*s,1.098,-20.893,15.07,.052,.031,'#ffb373')
-    text('校园艺术节',7.9*s,.579,-20.899,4.34,.74,'#164d45','#ffd38d')
   }
   for(let i=0;i<7;i++){
     const y=up*(i+1)/7,z=-18.74-(i+.5)*2.21/7
-    box(0,y/2,z,5.5,y,.316,'#733f33')
+    box(0,y*.5-.012,z,5.5,y-.024,.316,'#733f33')
     box(0,y-.012,z,5.5,.024,.328,'#d58b53','wood')
     box(0,y-.012,z+.14,5.51,.028,.032,'#f3d99d')
   }
   const stage=display('舞台木纹',texture(2048,816,wood))
   w.add(frame,0,deck+.003,-27.375,35.8,12.85,1,'#fff',0,'舞台木纹',new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),-pi/2),full)
-  const led=display('舞台映像',texture(1536,768,art))
-  shows.set(w.model,{art:led.map,school:texture(1536,768,school),display:led,stage})
+  const led=display('舞台映像',texture(2048,1280,backdrop))
+  const screen=display('舞台转播',led.map)
+  const strip=display('艺术节会标',texture(3072,208,marquee))
+  registerGym(w,{art:led.map,school:texture(1536,768,school),display:led,stage,screen,marquee:strip})
+  const pleat=new T.PlaneGeometry(1,1,80,5)
+  const coords=pleat.attributes.position
+  for(let k=0;k<coords.count;k++){
+    const a=coords.getX(k),b=coords.getY(k)
+    coords.setZ(k,.089*Math.sin(a*14*pi+.42*b)+.023*Math.sin(a*28*pi+b))
+  }
+  pleat.computeVertexNormals()
+  for(const red of [false,true]){
+    const fabric=texture(512,512,c=>{
+      for(let x=0;x<512;x++){
+        const phase=x/512*14*pi
+        const shine=Math.pow(.5+.5*Math.sin(phase),3)
+        const l=5+shine*7+Math.sin(phase*2)*1.45+(x%3)*.5
+        c.fillStyle=red?'hsl(346 69% '+(l*1.38)+'%)':'hsl(176 56% '+l+'%)'
+        c.fillRect(x,0,1,512)
+      }
+      const g=c.createLinearGradient(0,0,0,512)
+      g.addColorStop(0,red?'#2500146b':'#0b1026bf')
+      g.addColorStop(.27,red?'#a512270a':'#1f63a723')
+      g.addColorStop(.77,'#08102507');g.addColorStop(1,'#07092292')
+      c.fillStyle=g;c.fillRect(0,0,512,512)
+    })
+    display(red?'酒红帷幕':'墨绿侧幕',fabric).side=T.DoubleSide
+  }
   wall(0,6.48,-28.87,19.28,10.76,.4,black)
   w.add(frame,0,F+5.63,-28.642,16.62,8.31,1,'#fff',0,'舞台映像',null,full)
   for(const s of sides){
@@ -386,16 +327,15 @@ export function auditorium(w) {
     rail(11.52,-22.46,17.48,-22.46)
     rail(11.52,-25.66,14.73,-25.66)
     rail(17.37,-25.66,17.37,-22.46)
-    // Theatre masking, blue and purple edge light on the velvet pleats.
+    // Three staggered returns around the stair to each fly gallery.
     for(let j=0;j<3;j++){
       const z=[-22.45,-25.95,-28.15][j],x=[9.81,9.67,9.48][j]
       w.hit(x*s,F+5.7,z,1.72,9,.36)
-      row(11,.154,(dx,k)=>{
-        const col=j===0?['#671529','#b02141','#8d1831']:['#0b1126','#172c4c','#233f65']
-        w.cyl((x+dx)*s,F+6.084,z+.077*(k%2),.125,.132,9.77,col[k%3],8)
-        if(k%2)glow((x+dx)*s,6.07,z+.196,.035,9.72,.036,j===0?'#9e2656':'#224b80')
-      })
+      w.add(pleat,x*s,F+5.81,z,1.98,9.22,1,'#fff',0,'墨绿侧幕',null,full)
     }
+    w.add(pleat,10.52*s,F+5.81,-22.19,.53,9.22,.85,'#fff',0,'酒红帷幕',null,full)
+    box(10.96*s,5.79,-22.08,.4,9.21,.41,'#e6d5bb')
+    box(10.79*s,5.79,-21.85,.069,9.21,.11,'#d88070')
     box(s*11.18,10.43,-22.51,1.08,7.96,.68,cream)
     box(s*11.89,4.076,-22.61,1.29,5.73,.71,'#ecd8bf')
     w.hit(s*11.89,F+3.63,-22.61,1.29,4.86,.71)
@@ -409,17 +349,21 @@ export function auditorium(w) {
     box(10.97*s,10.02,-21.45,.86,2.64,.89,black)
     for(let j=0;j<7;j++)box(10.97*s,8.97+j*.345,-20.985,.79,.313,.066,'#2c2d39')
     for(let k of sides)rod(10.97*s+k*.3,11.14,-21.45,10.97*s+k*.3,14.3,-21.45,.034,steel)
-    for(const x of [4.25,5.31,8.2]){
-      w.tilt(x*s,F+1.448,-21.48,.94,.48,.71,black,-.28)
-      box(x*s,1.367,-21.103,.844,.208,.063,'#272c39')
-      w.hit(x*s,F+1.425,-21.48,.94,.46,.75,0,false)
-    }
+    const sx=14.64*s
+    box(sx,5.24,-21.72,5.45,2.48,.26,'#0b0d1a')
+    w.add(frame,sx,F+5.24,-21.577,5.27,2.34,1,'#fff',0,'舞台转播',null,full)
+    for(const t of sides)rod(sx+t*1.89,5.32,-21.82,sx+t*1.89,5.81,-22.07,.047,black)
+    glow(sx+2.47*s,4.042,-21.575,.066,.02,.015,'#84fdd0')
   }
-  // Folded valance and lighting bridges.
+  festivalRig(w)
+  // Folded valance with an aluminium surround and an inset dot matrix display.
   box(0,13.31,-22.56,22.92,2.37,.73,cream)
-  row(70,.302,(x,k)=>box(x,11.29,-22.45,.34,2.56,.36,k%2?'#7f1830':'#971729'))
-  box(0,11.03,-22.14,17.96,1.41,.27,black)
-  text('华南师范大学附属中学   ·   校园艺术节',0,11.04,-21.969,16.79,1.11,'#ff472e','#220f1e')
+  row(12,1.78,x=>w.add(pleat,x,F+11.29,-22.42,1.79,2.56,.76,'#fff',0,'酒红帷幕',null,full))
+  box(0,11.21,-22.14,18.84,1.32,.27,black)
+  w.add(frame,0,F+11.21,-21.99,18.48,.997,1,'#fff',0,'艺术节会标',null,full)
+  row(8,2.86,(x,i)=>box(x,12.54,-21.99,2.845,.81,.69,'#e8dccf','brushed'))
+  box(0,12.079,-21.83,22.9,.095,.32,'#bd6051')
+  for(const s of sides)box(0,10.03,-24.76+s*1.28,20.88,.38,.37,'#10101b')
   function spot(x,y,z,t,colour){
     const dx=Math.sin(t),dy=Math.cos(t)
     rod(x,y+.272,z,x,y,z,.119,black)
@@ -432,8 +376,13 @@ export function auditorium(w) {
     const y=z===-17.29?12.05:9.79
     rod(-11.61,y,z,11.61,y,z,.094,dark)
     row(4,6.02,x=>rod(x,y,z,x,14.16,z,.024,steel))
-    row(16,1.372,(x,j)=>spot(x,y-.28,z,-.061*x,['#a1ddff','#fff7cb','#d6a1ff'][j%3]))
-    if(z===-17.29)row(20,.794,x=>glow(x,y-.25,z+.212,.48,.36,.092,'#fff0b1'))
+    row(16,1.372,(x,j)=>spot(x,y-.28,z,-.061*x,['#badbff','#fff7db','#cff6ff'][j%3]))
+    rod(-11.61,y+.29,z+.16,11.61,y+.29,z+.16,.061,dark)
+    row(26,.844,(x,i)=>rod(x-.422,y+.29*(i%2),z+.16*(i%2),x+.422,y+.29*(1-i%2),z+.16*(1-i%2),.022,steel))
+    row(7,2.744,x=>{
+      box(x,y-.208,z+.166,.72,.23,.51,black)
+      glow(x,y-.329,z+.22,.52,.024,.33,z===-17.29?'#ffead3':'#f4faff')
+    })
   }
   w.hit(0,F+1.51,-28.053,16.15,.65,.513,0,false)
   row(12,1.395,x=>{

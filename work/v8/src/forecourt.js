@@ -87,7 +87,7 @@ export function forecourt(w){
   w.group('东校道 · 林下展廊')
   // Approximate placement for the tree-lined walkway shown in the school diary.
   const topics=['木棉 · 春','紫荆 · 花','白兰 · 夏','荷塘 · 影','榕荫 · 秋','红叶 · 冬']
-  for(let side of [-1,1])for(let j=0;j<6;j++)w.at(56+4.1*side,-17+j*5,-side*PI/2,()=>{
+  for(let side of [-1,1])for(let j=0;j<6;j++)w.at(56+4.1*side,j?-17+j*5:-24.64,-side*PI/2,()=>{
     w.box(0,.152,0,4.87,.26,.71,'#b4afa7',0,'tiles')
     w.box(0,.338,0,4.77,.236,.566,'#64854a')
     w.hit(0,1,0,4.8,2,.71)

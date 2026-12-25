@@ -1,4 +1,5 @@
 import {librarySkin} from './westLibrary.js'
+import {westAvenue} from './westAvenue.js'
 import {westCourt} from './westCourt.js'
 import * as T from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -83,6 +84,7 @@ export function library(w) {
 
   }))
   displays(w)
+  westAvenue(w)
   // Preserve the pre-renovation RNG stream for everything outside this district.
   w.seed=initial
   for(let i=0;i<4733;i++)w.rand()

@@ -34,11 +34,15 @@ function porcelain(){
   return g
 }
 const china=porcelain()
-function washroom(w,y,s){
+// The garden-side wall is recessed at grade. Keep the service riser and
+// doorway fixed and omit two whole cubicles instead of scaling the fixtures.
+const recess=2*1.282
+function washroom(w,y,s,inset){
+  const mid=29.05+inset/2
   const rim='#ebeee5',steel='#b6b6ad',seal='#474842',charcoal='#393d39'
-  w.box(29*s,y+.014,-26.5,6.51,.022,8.54,'#656856',0,'granite')
+  w.box((29+inset/2)*s,y+.014,-26.5,6.51-inset,.022,8.54,'#656856',0,'granite')
   // The two rooms mirror each other. Local +Z points from the tiled end wall into the room.
-  w.at(25.785*s,-26.06,s*Math.PI/2,()=>{
+  w.at((25.785+inset)*s,-26.06,s*Math.PI/2,()=>{
     w.box(0,y+1.01,0,4.99,2.02,.042,'#067996',0,'tiles')
     w.box(0,y+2.88,0,4.99,1.72,.043,'#faf7ee',0,'tiles')
     w.box(0,y+.074,.03,4.99,.1,.03,'#364641')
@@ -67,12 +71,12 @@ function washroom(w,y,s){
     for(let i=-4;i<=4;i++) w.box(.31,y+2.73+i*.034,.232,2*Math.sqrt(.031-i*i*.00116),.014,.021,rim)
   })
   // Low curb, suspended door leaves, indicator locks and the louvred clerestory.
-  w.hit(29.05*s,y+1.16,-29.632,6.52,2.32,2.314)
-  w.box(29.05*s,y+.078,-29.64,6.5,.13,2.3,'#aca591',0,'stone')
-  w.box(29.05*s,y+2.39,-28.475,6.49,.072,.076,seal)
-  w.box(29.05*s,y+2.64,-30.72,6.34,.89,.05,'#f8edcb',0,'light')
-  for(let i=0;i<8;i++) w.tilt(29.05*s,y+2.25+i*.112,-30.682,6.27,.033,.107,'#b99d89',-.37)
-  for(let k=0;k<=5;k++){
+  w.hit(mid*s,y+1.16,-29.632,6.52-inset,2.32,2.314)
+  w.box(mid*s,y+.078,-29.64,6.5-inset,.13,2.3,'#aca591',0,'stone')
+  w.box(mid*s,y+2.39,-28.475,6.49-inset,.072,.076,seal)
+  w.box(mid*s,y+2.64,-30.72,6.34-inset,.89,.05,'#f8edcb',0,'light')
+  for(let i=0;i<8;i++) w.tilt(mid*s,y+2.25+i*.112,-30.682,6.27-inset,.033,.107,'#b99d89',-.37)
+  for(let k=inset?2:0;k<=5;k++){
     const x=25.834+k*1.282
     w.box(x*s,y+1.318,-29.58,.035,2.125,2.22,'#b5b8b0')
     w.box(x*s,y+1.31,-28.481,.24,2.093,.057,'#bfc2b7')
@@ -86,15 +90,15 @@ function washroom(w,y,s){
     w.beam(p,y+1.17,-28.393,p,y+1.17,-28.36,.05,seal,10)
     w.beam((x+.087)*s,y+1.17,-28.461,(x+.087)*s,y+1.17,-28.431,.042,'#476e5a',10)
   }
-  w.box(29.027*s,y+3.19,-26.489,6.48,.244,8.45,'#eeede6')
-  w.hit(29.027*s,y+3.19,-26.489,6.48,.244,8.45)
-  w.box(29.01*s,y+3.041,-24.05,6.42,.09,3.05,charcoal)
-  for(let i=0;i<3;i++){
-    const x=(26.987+i*2.009)*s
+  w.box((mid-.023)*s,y+3.19,-26.489,6.48-inset,.244,8.45,'#eeede6')
+  w.hit((mid-.023)*s,y+3.19,-26.489,6.48-inset,.244,8.45)
+  w.box((mid-.04)*s,y+3.041,-24.05,6.42-inset,.09,3.05,charcoal)
+  for(let i=inset?1:0;i<3;i++){
+    const x=(26.987+i*2.009+(inset ? .29 : 0))*s
     w.box(x,y+3.031,-26.81,.655,.084,.656,'#61615a')
     w.box(x,y+2.985,-26.81,.575,.025,.577,'#fff8e5',0,'light')
   }
-  w.box(29.042*s,y+2.999,-28.941,6.407,.033,.21,'#fff4d7',0,'light')
+  w.box((mid-.008)*s,y+2.999,-28.941,6.407-inset,.033,.21,'#fff4d7',0,'light')
 }
 
 // Top landing: the blue cabinet, two rows of numbered doors, the circular
@@ -125,9 +129,12 @@ export function north(w){
   for(const s of [-1,1]){
     const name=s>0?'东北':'西北'
     w.group(name+' · 走廊与卫生间')
-    w.wall(25.64*s,12.1,-26.48,.27,24.2,8.97,fog,0,'tiles')
-    w.wall(29.12*s,12.1,-22.11,7,24.2,.23,fog,0,'tiles')
-    w.wall(29.12*s,12.1,-30.89,7,24.2,.21,fog,0,'tiles')
+    w.wall(25.64*s,14.05,-26.48,.27,20.3,8.97,fog,0,'tiles')
+    w.wall((25.64+recess)*s,1.95,-26.48,.27,3.9,8.97,fog,0,'tiles')
+    w.wall(29.12*s,14.05,-22.11,7,20.3,.23,fog,0,'tiles')
+    w.wall((29.12+recess/2)*s,1.95,-22.11,7-recess,3.9,.23,fog,0,'tiles')
+    w.wall(29.12*s,14.05,-30.89,7,20.3,.21,fog,0,'tiles')
+    w.wall((29.12+recess/2)*s,1.95,-30.89,7-recess,3.9,.21,fog,0,'tiles')
     w.wall(32.44*s,14,-32.43,.19,20.56,3.15,fog,0,'tiles')
     // Both flights now meet the corridor. The former stair footprint behind
     // them ends here, so close the exposed corridor edge all the way to the roof.
@@ -181,12 +188,13 @@ export function north(w){
         w.box(34.52*s,y+3.687,z,.403,.221,2.043,'#d8e5dd')
         w.box(34.52*s,y+3.562,z,.361,.04,1.97,'#fffadb',0,'light')
       }
-      washroom(w,y,s)
-      w.wall(29*s,y+.47,-22.85,5.22,.91,1.07,'#c3c7b6',0,'mosaic')
-      for(let k of [-1,0,1]){
-        let x=(29+k*1.63)*s
+      const inset=j?0:recess
+      washroom(w,y,s,inset)
+      w.wall((29+inset/2)*s,y+.47,-22.85,inset?3.17:5.22,.91,1.07,'#c3c7b6',0,'mosaic')
+      for(let k of j?[-1,0,1]:[-.5,.5]){
+        let x=(29+inset/2+k*1.63)*s
         w.box(x,y+1.91,-22.28,1.4,1.46,.061,iron)
-        w.box(x,y+1.91,-22.31,1.32,1.34,.037,'#a6c9cd',0,'glass')
+        w.box(x,y+1.91,-22.31,1.32,1.34,.037,'#f6fcfc',0,'washMirror')
         w.box(x,y+.96,-22.92,1.14,.11,.69,'#f8fbf2')
         w.box(x,y+1.02,-22.92,.99,.02,.53,'#a1b8ba')
         w.beam(x,y+1,-22.59,x,y+1.26,-22.59,.04,iron)

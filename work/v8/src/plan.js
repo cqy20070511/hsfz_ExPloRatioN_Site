@@ -85,27 +85,52 @@ export function approachSlab(i){
 }
 export const classroomSlab=r=>[[5*r,-6+cut],[(5-cut)*r,-6],[-r*5.05,-6],[-r*5.05,2.27],[5*r,2.27]]
 
+// Fill the former blind bay beside the lift all the way to the *actual*
+// south gable of room 05. This footprint is shared with the floor selector.
+export function courtEdge(s){
+  const A=roomPoint(s,4,-s*5,-6), B=roomPoint(s,4,-s*5,2.27)
+  return [A,B,[s*32.5,B[1]],[s*32.5,28],[s*35.72,28],[s*35.72,27.22],
+    [s*36.6,27.22],[s*36.6,stepZ],[s*28.16,stepZ]]
+}
+// The fifth classroom faces the other way. All three infill pieces use
+// the very same footprints for rendering and for the player's feet.
+export function innerCorner(s){
+  const [ta,va]=coords(s,4,5*s,2.27),[tb,vb]=coords(s,4,5*s,-6+cut)
+  const back=bays[4].start
+  return [[s*4.4,5.5],[s*10.567,13.253],[s*tb,vb],[s*ta,va],[s*back,va],[s*back,5.5]]
+}
+export function galleryOutline(s,i){
+  const b=bays[i]
+  return approachSlab(i).map(([u,v])=>[s*along(b,u),b.base+b.q*v])
+}
+export const hall={start:-25,end:25,inner:5.5,outer:edge}
+const innerDecks=[innerCorner(1),galleryOutline(1,4),
+  classroomSlab(1).map(([u,v])=>coords(1,4,u,v)),
+  courtEdge(1).map(([x,z])=>[z-3,38-x])]
+
 // The bounding rectangle of the sawtooth facade includes several open-air
 // wedges. Only accept actual slab footprints and the separate round balconies.
 export const outerDecks=[northLanding]
 for(let i=0;i<4;i++){
-  const b=bays[i]
-  outerDecks.push(approachSlab(i).map(([u,v])=>[along(b,u),v]),
-    classroomSlab(-1).map(([u,v])=>coords(1,i,u,v)))
+  outerDecks.push(galleryOutline(1,i),classroomSlab(-1).map(([u,v])=>coords(1,i,u,v)))
 }
 function onSlab(poly,t,V){
   let inside=false
   for(let j=0,k=poly.length-1;j<poly.length;k=j++){
     const a=poly[k],b=poly[j]
+    if(t>=Math.min(a[0],b[0])-1e-7&&t<=Math.max(a[0],b[0])+1e-7&&
+       V>=Math.min(a[1],b[1])-1e-7&&V<=Math.max(a[1],b[1])+1e-7&&
+       Math.abs((t-a[0])*(b[1]-a[1])-(V-a[1])*(b[0]-a[0]))<1e-7)return true
     if((a[1]>V)!==(b[1]>V)&&t<a[0]+(V-a[1])*(b[0]-a[0])/(b[1]-a[1]))inside=!inside
   }
   return inside
 }
 export function outerFloor(x,z){
   const t=z-3,V=38-Math.abs(x)
-  if(V>=edge)return true
-  if(t>=bays[3].start+bays[3].end&&V>=1.4)return true // dispenser landing
-  for(const poly of outerDecks)if(onSlab(poly,t,V))return true
+  if(t>=hall.start&&t<=hall.end&&V>=hall.outer&&V<=hall.inner)return true
+  // Check the court on both sides of the hall; it wraps around the water dispensers.
+  if(V>=1.39&&t>4.39)for(const poly of innerDecks)if(onSlab(poly,t,V))return true
+  if(V<=edge+.001)for(const poly of outerDecks)if(onSlab(poly,t,V))return true
   // Include the threshold itself. balconyAt deliberately excludes this
   // narrow strip to keep the location label stable while crossing the door.
   for(const t of terraces){
@@ -113,4 +138,12 @@ export function outerFloor(x,z){
     if(dx*dx+dz*dz<=(halfDoor*scale)**2&&dx*t.sn+dz*t.c<=.015)return true
   }
   return false
+}
+
+// North edge of Jinde's open porch. Grade eases into both lift lobbies.
+export function jindeHeight(x,z){
+  const a=Math.abs(x)
+  if(z<37.146||z>40.64||a<6.78||a>25.76)return .069
+  const blend=Math.min(1,(a-6.78)/2,(25.76-a)/2)
+  return .069+(z<37.486?.07:.14)*blend
 }

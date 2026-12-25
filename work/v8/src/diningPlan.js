@@ -13,18 +13,29 @@ export const annexTables=[
  ...[-21.19,-18.15,-4.82].map(u=>[u,38.17]),
  ...[22.95,26.15,29.35].flatMap(u=>[-9.1,-4.96,-.82,3.32,7.46].map(v=>[u,v]))
 ]
+// The four corner tables sit inside the small dining room, behind its glass doors.
+export const inSmallRoom=u=>u< -23
+export const terraceTaps=Array.from({length:4},(_,i)=>-3.395-.162+i*.229)
+export const terraceTapPoint=a=>foodPoint(shopU-4.605-.364,shopV-4.65+a)
+// Tables are in canteen-local coordinates. Reuse the very same set for rain and geometry.
+export const parasolAt=i=>!inSmallRoom(annexTables[i][0])&&(i<7||(i%5)%2===0)
+export const parasolMask=annexTables.filter((v,i)=>parasolAt(i)).map(([u,v])=>{
+  const [x,z]=foodPoint(u,v)
+  return 'distance(p,vec2('+x.toFixed(3)+','+z.toFixed(3)+')) < 1.24'
+}).join(' || ')
 export function diningArea(x,z){
   const u=z-diningZ,v=diningX-x
   if(u>=-31.1&&u<=21.1&&v>=-13.5&&v<13.5)
     return u>5.5&&v<8.5?'右侧餐室':u>5.5?'露天餐区出口':u< -4?'售餐区':'一楼过厅'
   if(u>=21&&u<31&&v>-12&&v<14)return '宿舍旁露天餐区'
   if(v>=13.5&&v<=41.5&&u>=-31.1&&u<=4.5){
-    if(v>=32)return u<-23?'小餐厅':u<-6.9&&u>=-16.1?'小卖部':'露天餐区'
+    if(v>=32)return u< -23&&v<40?'小餐厅':u< -6.9&&u>=-16.1?'小卖部':'露天餐区'
     if(u< -26.35)return '回收走廊'
     if(u< -6.3)return '大餐厅'
     if(u< -2&&v>19)return '洗手台'
     return '门前'
   }
+  if(v>41.5&&v<45.72&&u>=-22.94&&u<=-2.46&&Math.abs(u-shopU)>=5)return '露天餐区'
   if(v>41.5&&v<49&&Math.abs(u-shopU)<5)return '小卖部门前'
   return null
 }

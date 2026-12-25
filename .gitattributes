@@ -8,3 +8,5 @@
 *.gz binary
 *.html -diff
 **/desktopAssets.js -diff
+
+public/game/*.bin binary

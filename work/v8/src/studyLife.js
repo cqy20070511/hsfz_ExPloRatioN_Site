@@ -1,3 +1,4 @@
+import {laneWidth,laneCount,kerb,campusPoint as track} from './fieldPlan.js'
 import {foodPoint,annexTables,tableUnits} from './diningPlan.js'
 import {bays,frontSign,rise,roomPoint} from './plan.js'
 
@@ -9,11 +10,10 @@ function frame(x,z,a,k=1){
   return (u,v)=>[x+c*u+s*v,z-s*u+c*v]
 }
 const gym=frame(...frame(-84,-42,-.34)(-1.4,0),-.34,.79)
-const track=frame(4,-140,-.69)
 const facing=([x,z],[X,Z])=>Math.atan2(X-x,Z-z)
 
 export function studyLife(){
-  const seats=[],runners=[],courts=[],performers=[],views=[]
+  const classrooms=[],mealsAt=[],seats=[],runners=[],courts=[],performers=[],views=[]
   const seat=([x,z],y,a,act)=>seats.push({x,y,z,a,act})
   // View yaw starts at -Z, whereas a seated character's forward is +Z.
   function view(name,ref,[x,z],y,[X,Z],pitch,zoom=1){
@@ -33,6 +33,8 @@ export function studyLife(){
     // East 404 is the filmed after-school arrangement. Every chair is
     // inverted ON a desk. There are no upright seats in this variant.
     if(side===1&&f===4&&i===3)continue
+    const room={side,f,i,floor,places:[]}
+    classrooms.push(room)
     if(side===-1&&f>=5&&i===4){
       // West 505/605 have four study tables and round stools instead.
       for(const u of sides)for(const v of sides){
@@ -41,6 +43,7 @@ export function studyLife(){
           if(s===1&&k===u)continue
           const point=p(x+.64*k,z+.92*s),chat=u===v&&s<0
           seat(point,floor+.495,facing(point,p(x+(chat?0:.64*k),z)),chat?'chat':k===v?'read':'write')
+          room.places.push({...seats.at(-1),act:chat?'read':seats.at(-1).act,u:x+.64*k,v:z+.92*s,group:true})
         }
       }
       if(f===5)view('西 505 · 小组自习','圆凳与讨论桌',p(.08,1.64),floor,p(-1.28,-1.12),.185,1.13)
@@ -49,10 +52,12 @@ export function studyLife(){
     // Classroom.seat: chair centre 402 mm behind the desk before .95
     // plan scaling. Compute the heading from the actual transformed desk.
     const front=frontSign(side,i),chosen=new Set()
-    function place(r,c,act,turn=0){
+    function place(r,c,act,turn=0,extra=false){
       const u=-front*(-2.50+.828*r),v=-4.73+.94*c+(c>=3?.81:0)
       const point=p(u-front*.402,v)
-      seat(point,floor+.4985,facing(point,p(u,v+turn)),act)
+      const a=facing(point,p(u,v))
+      if(!extra)seat(point,floor+.4985,facing(point,p(u,v+turn)),act)
+      room.places.push({x:point[0],y:floor+.4985,z:point[1],a,act:act==='chat'?'read':act,u:u-front*.402,v,r,c})
       chosen.add(6*r+c)
     }
     const example=side>0&&f===5&&i===2
@@ -65,6 +70,7 @@ export function studyLife(){
       const id=index(42)
       if(!chosen.has(id))place(Math.floor(id/6),id%6,chosen.size%2?'write':'read')
     }
+    for(let j=0;j<42;j++)if(!chosen.has(j))place(Math.floor(j/6),j%6,j%2?'read':'write',0,true)
     if(example)view('东 503 · 课间','同桌与自习',p(3.64,-4.31),floor,p(-.16,-2.12),.17,1.08)
   }
 
@@ -92,16 +98,19 @@ export function studyLife(){
     }
   }
 
-  // canteen.js: 32 table units with 8 scooped stools each. Keep the ten
-  // existing stainless trays and attach a new meal only at other places.
+  // canteen.js: 32 table units with 8 scooped stools each. Keep the original
+  // seating seed stable, then reserve the extra bowl on table 14.
   const meals=new Set([3*8+2,6*8+3,7*8+5,10*8+6,12*8,14*8+2,16*8+5,20*8+7,24*8+1,28*8+6])
   const occupied=new Set(meals)
   for(const id of meals)occupied.add(id^1)
   while(occupied.size<56)occupied.add(index(256))
+  meals.add(14*8+1)
   let unit=0
   for(const [u,v] of tableUnits){
       for(const s of sides)for(const [i,dz] of [-1.071,-.359,.359,1.071].entries()){
         const id=8*unit+(s>0?4:0)+i
+        const [x,z]=foodPoint(u+s*.634,v+dz)
+        mealsAt.push({x,y:.5222,z,a:-(s+1)*half,act:meals.has(id)?'eat':'dine',u,v,side:s,dz})
         if(occupied.has(id))seat(foodPoint(u+s*.634,v+dz),.5222,-(s+1)*half,meals.has(id)?'eat':'dine')
       }
       unit++
@@ -133,8 +142,8 @@ export function studyLife(){
     const [x,z]=gym(u,v)
     performers.push({x,y:13.348,z,a:-.34-.03*u})
   }
-  view('礼堂 · 校园合唱','中间过道望向舞台',gym(0,-5.8),12.15,gym(0,-24.8),-.082,1.35)
-  view('礼堂 · 从侧台看观众','二层灯桥',gym(12.84,-23.13),18.25,gym(-1.4,-13.3),.409,1)
+  view('礼堂 · 青春旋律艺术节','中间过道看返校合影',gym(0,-2.9),12.15,gym(0,-24.8),-.255,1.235)
+  view('礼堂 · 从侧台看观众','二层灯桥',gym(14.16,-22.96),18.25,gym(-1.4,.48),.264,1.39)
 
   // Both indoor hoops per court are scaled about the gym's shifted centre.
   // Only XZ are compressed, bar() supplies the absolute ring height.
@@ -146,8 +155,8 @@ export function studyLife(){
 
   // Counterclockwise laps, one point per metre along the straights and
   // 128 chords per half-circle. Omit a repeated endpoint at the seam.
-  for(let lane=0;lane<6;lane++){
-    const r=36.57+.91*(lane+.5),loop=[]
+  for(let lane=0;lane<laneCount;lane++){
+    const r=kerb+laneWidth*(lane+.5),loop=[]
     function point(u,v){
       const [x,z]=track(u,v)
       loop.push([x,.069,z])
@@ -162,5 +171,5 @@ export function studyLife(){
     runners.push(loop)
   }
   view('田径场 · 直道','从内场看弯道出口',track(33.4,30.85),.069,track(39.2,42),.056,1.27)
-  return {seats,runners,courts,performers,views}
+  return {seats,runners,courts,performers,views,classrooms,mealsAt}
 }
