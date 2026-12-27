@@ -1,0 +1,28 @@
+{
+  "repo": "cqy20070511/hsfz_ExPloRatioN_Site",
+  "release_tag": "godot-assets",
+  "packs": {
+    "cc0-trees": {
+      "version": "v1",
+      "name": "cc0-trees-v1.tar.zst",
+      "sha256": "897e8b3d13611cdce4d64dafef56c065c7fee8c336f74a776dce1871dbca023d",
+      "size_bytes": 6637614,
+      "files": [
+        ".cache/cc0_trees/cc0_trees_meta.json",
+        ".cache/cc0_trees/cc0_trees_verts.bin",
+        ".cache/cc0_trees/cc0_trees_indices.bin"
+      ]
+    },
+    "gi-and-ai": {
+      "version": "v1",
+      "name": "gi-and-ai-v1.tar.zst",
+      "sha256": "ee66dcdc6280a8d8a6022e12821d845ee8715d92d578bbeba72279cb40c3db8f",
+      "size_bytes": 14213874,
+      "files": [
+        "godot/assets/gi/voxelgi_core.res",
+        "godot/assets/models/douzero_wp_fp16.bin",
+        "godot/assets/models/generals_ffa_fp16.bin"
+      ]
+    }
+  }
+}

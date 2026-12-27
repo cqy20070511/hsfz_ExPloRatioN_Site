@@ -89,3 +89,29 @@ godot --headless --path godot --export-pack "Windows Desktop" ../build/shipai_go
 ```powershell
 .\Godot_v4.7.2-stable_win64.exe --main-pack .\shipai_godot.pck
 ```
+
+## 预构建离线资产与自动 Release（Win10+ / Linux）
+
+以下离线资产无法在无 GPU / Blender / CUDA 的 CI 中现场生成，采用**不可覆盖的版本化 Release 附件**托管在 `godot-assets` prerelease 标签下（不进入 Git 历史），并由 `tools/prebuilt_assets.json` 锁定文件名与 SHA-256：
+
+- `cc0-trees-vN.tar.zst`：`.cache/cc0_trees/`（`meta` / `verts` / `indices`）
+- `gi-and-ai-vN.tar.zst`：`voxelgi_core.res`、`douzero_wp_fp16.bin`、`generals_ffa_fp16.bin`
+
+后续更新某一组离线资产时，自动递增版本号上传新文件（不会覆盖旧版本，旧 Release tag 始终可复现）：
+
+```sh
+# 仅发布新的 GI/AI 包（自动生成 gi-and-ai-v2.tar.zst 并更新 tools/prebuilt_assets.json）
+python3 tools/publishPrebuiltAssets.py --pack gi-and-ai
+
+# 先本地试打包查看体积与 SHA-256，不上传
+python3 tools/publishPrebuiltAssets.py --dry-run
+```
+
+触发 GitHub Actions 自动构建并发布 Windows 10+ x64 与 Linux x64 最大压缩 `.zip` Release（见 `.github/workflows/godot-release.yml`）：
+
+```sh
+git tag godot-v0.1.0
+git push upstream godot-v0.1.0
+```
+
+也可以在 GitHub Actions 页面对 **Godot Release (Win10+ / Linux)** 执行 `workflow_dispatch` 手动触发（默认创建 Draft Release）。

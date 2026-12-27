@@ -30,7 +30,7 @@
 - **建模真源**：`work/v8/src/`（配合 `work/v8/exportCpp.cjs`、`work/v8/webSurfaces/`、`work/v8/schoolBoards/`）为唯一参数化建模真源。
 - **禁止提交派生二进制资产**：严禁向 Git 提交 `godot/assets/`、`godot/.godot/`、`godot/export_presets.cfg`、`work/v8/cppExport/`、`build/`、`build-*/`、`dist/`、`.cache/` 或导出后的 `.pck` / `.res` / `.ctex` / `.bin`。
 - **隐私保护**：严禁导出或提交本地 `work/v8/webSurfaces/heroFace.webp`。
-- **工具目录精简**：`tools/` 仅保留 Godot 资产管线与 AI 权重脚本（`buildAllGodot.py`、`buildGodotAssets.py`、`prepareCc0Trees.py`、`decimateCc0TreesBlender.py`、`prepareDouzeroWeights.py`、`trainGenerals/`）。
+- **工具目录精简**：`tools/` 仅保留 Godot 资产管线与 AI 权重脚本（`buildAllGodot.py`、`buildGodotAssets.py`、`prepareCc0Trees.py`、`decimateCc0TreesBlender.py`、`prepareDouzeroWeights.py`、`publishPrebuiltAssets.py`、`prebuilt_assets.json`、`trainGenerals/`）。
 
 ## 4. 验证与开发流程
 

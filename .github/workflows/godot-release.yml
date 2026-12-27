@@ -1,0 +1,376 @@
+name: Godot Release (Win10+ / Linux)
+
+on:
+  push:
+    tags:
+      - "godot-v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag name (e.g. godot-v0.1.0)"
+        required: true
+        type: string
+      release_name:
+        description: "Optional release title"
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark as prerelease"
+        required: false
+        type: boolean
+        default: false
+      draft:
+        description: "Create as draft release"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.7.2-stable"
+
+jobs:
+  build-release:
+    name: Build & Publish Win10+/Linux Packages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure no derived Godot assets are committed
+        run: |
+          if [ -n "$(git ls-files godot/assets godot/.godot)" ]; then
+            echo "::error::Derived binary assets must not be committed under godot/assets or godot/.godot"
+            git ls-files godot/assets godot/.godot
+            exit 1
+          fi
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            zstd p7zip-full python3-numpy python3-pil unzip curl
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: work/package-lock.json
+
+      - name: Install Node export dependencies
+        run: npm ci --prefix work
+
+      - name: Ensure Chrome/Chromium is available for headless export
+        run: |
+          if command -v google-chrome >/dev/null || command -v chromium >/dev/null || command -v chromium-browser >/dev/null; then
+            echo "System Chrome/Chromium found."
+          else
+            npx --prefix work playwright-core install chromium
+          fi
+
+      - name: Cache prebuilt offline asset packs
+        uses: actions/cache@v4
+        with:
+          path: .cache/prebuilt-packs
+          key: prebuilt-assets-${{ hashFiles('tools/prebuilt_assets.json') }}
+
+      - name: Download, verify, and extract prebuilt offline assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import subprocess
+          from pathlib import Path
+
+          manifest = json.loads(Path("tools/prebuilt_assets.json").read_text(encoding="utf-8"))
+          repo = manifest["repo"]
+          tag = manifest["release_tag"]
+          cache_dir = Path(".cache/prebuilt-packs")
+          cache_dir.mkdir(parents=True, exist_ok=True)
+
+          def sha256_file(p: Path) -> str:
+              h = hashlib.sha256()
+              with p.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          for pack_name, info in manifest["packs"].items():
+              archive = cache_dir / info["name"]
+              expected = info["sha256"]
+              if archive.is_file() and sha256_file(archive) != expected:
+                  print(f"Cached {archive.name} hash mismatch; re-downloading.")
+                  archive.unlink()
+              if not archive.is_file():
+                  print(f"Downloading {info['name']} from {repo}@{tag}...")
+                  subprocess.run(
+                      ["gh", "release", "download", tag, "-R", repo, "-p", info["name"], "-D", str(cache_dir)],
+                      check=True,
+                  )
+              actual = sha256_file(archive)
+              if actual != expected:
+                  raise RuntimeError(f"SHA-256 mismatch for {info['name']}: expected {expected}, got {actual}")
+              print(f"Verified {info['name']} ({actual[:12]}...); extracting...")
+              zstd_p = subprocess.Popen(["zstd", "-dc", str(archive)], stdout=subprocess.PIPE)
+              assert zstd_p.stdout is not None
+              tar_p = subprocess.Popen(["tar", "-xf", "-"], stdin=zstd_p.stdout)
+              zstd_p.stdout.close()
+              if tar_p.wait() != 0 or zstd_p.wait() != 0:
+                  raise RuntimeError(f"Failed to extract {info['name']}")
+          PY
+
+      - name: Export parametric campus
+        run: node work/v8/exportCpp.cjs
+
+      - name: Build Godot assets
+        run: python3 tools/buildGodotAssets.py
+
+      - name: Cache Godot headless binary
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: godot-bin
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+
+      - name: Download Godot ${{ env.GODOT_VERSION }}
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p godot-bin
+          curl -fSL -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip -d godot-bin
+          rm -f godot.zip
+          chmod +x "godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64"
+
+      - name: Cache Godot release export templates (Win64 + Linux64)
+        id: cache-templates
+        uses: actions/cache@v4
+        with:
+          path: godot-templates
+          key: godot-templates-${{ env.GODOT_VERSION }}-win-linux
+
+      - name: Extract Win64 & Linux64 release templates from official .tpz
+        if: steps.cache-templates.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p godot-templates
+          python3 - <<'PY'
+          import os
+          import struct
+          import subprocess
+          import urllib.request
+          import zlib
+          from pathlib import Path
+
+          ver = os.environ["GODOT_VERSION"]
+          url = f"https://github.com/godotengine/godot/releases/download/{ver}/Godot_v{ver}_export_templates.tpz"
+          wanted = {
+              "templates/windows_release_x86_64.exe": Path("godot-templates/windows_release_x86_64.exe"),
+              "templates/linux_release.x86_64": Path("godot-templates/linux_release.x86_64"),
+          }
+
+          def extract_via_range() -> None:
+              req = urllib.request.Request(url, method="HEAD")
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  size = int(r.headers["Content-Length"])
+                  final_url = r.geturl()
+
+              tail_len = min(size, 65536)
+              req_tail = urllib.request.Request(final_url, headers={"Range": f"bytes={size - tail_len}-{size - 1}"})
+              with urllib.request.urlopen(req_tail, timeout=30) as r:
+                  tail = r.read()
+              eocd = tail.rfind(b"PK\x05\x06")
+              if eocd < 0:
+                  raise RuntimeError("EOCD not found in TPZ tail")
+              cd_size, cd_off = struct.unpack_from("<II", tail, eocd + 12)
+              req_cd = urllib.request.Request(final_url, headers={"Range": f"bytes={cd_off}-{cd_off + cd_size - 1}"})
+              with urllib.request.urlopen(req_cd, timeout=30) as r:
+                  cd = r.read()
+
+              entries = {}
+              i = 0
+              while i < len(cd):
+                  if cd[i:i + 4] != b"PK\x01\x02":
+                      break
+                  method = struct.unpack_from("<H", cd, i + 10)[0]
+                  crc, comp_sz, uncomp_sz, fn_len, ex_len, cm_len = struct.unpack_from("<IIIHHH", cd, i + 16)
+                  lh_off = struct.unpack_from("<I", cd, i + 42)[0]
+                  fn = cd[i + 46:i + 46 + fn_len].decode("utf-8", "replace")
+                  if fn in wanted:
+                      entries[fn] = (method, crc, comp_sz, uncomp_sz, fn_len, lh_off)
+                  i += 46 + fn_len + ex_len + cm_len
+
+              missing = set(wanted.keys()) - set(entries.keys())
+              if missing:
+                  raise RuntimeError(f"Missing template entries in TPZ: {sorted(missing)}")
+
+              for fn, (method, crc, comp_sz, uncomp_sz, fn_len, lh_off) in entries.items():
+                  print(f"Range-fetching {fn} ({comp_sz / 1048576:.1f} MiB compressed)...")
+                  hdr_end = min(size - 1, lh_off + 30 + fn_len + 1024)
+                  req_lh = urllib.request.Request(final_url, headers={"Range": f"bytes={lh_off}-{hdr_end}"})
+                  with urllib.request.urlopen(req_lh, timeout=30) as r:
+                      lh = r.read()
+                  if lh[:4] != b"PK\x03\x04":
+                      raise RuntimeError(f"Bad local file header for {fn}")
+                  l_fn_len, l_ex_len = struct.unpack_from("<HH", lh, 26)
+                  data_start = lh_off + 30 + l_fn_len + l_ex_len
+                  data_end = data_start + comp_sz - 1
+                  req_data = urllib.request.Request(final_url, headers={"Range": f"bytes={data_start}-{data_end}"})
+                  with urllib.request.urlopen(req_data, timeout=180) as r:
+                      comp_data = r.read()
+                  if len(comp_data) != comp_sz:
+                      raise RuntimeError(f"Short read for {fn}: {len(comp_data)} != {comp_sz}")
+                  if method == 0:
+                      raw = comp_data
+                  elif method == 8:
+                      raw = zlib.decompress(comp_data, -15)
+                  else:
+                      raise RuntimeError(f"Unsupported ZIP method {method} for {fn}")
+                  if len(raw) != uncomp_sz or (zlib.crc32(raw) & 0xFFFFFFFF) != crc:
+                      raise RuntimeError(f"Integrity check failed for {fn}")
+                  wanted[fn].write_bytes(raw)
+                  print(f"Extracted {wanted[fn]} ({len(raw) / 1048576:.1f} MiB)")
+
+          try:
+              extract_via_range()
+          except Exception as exc:
+              print(f"HTTP Range extraction failed ({exc}); falling back to full TPZ download...")
+              tpz = Path("export_templates.tpz")
+              subprocess.run(["curl", "-fSL", "-o", str(tpz), url], check=True)
+              subprocess.run(
+                  ["unzip", "-j", "-o", str(tpz), *wanted.keys(), "-d", "godot-templates"],
+                  check=True,
+              )
+              tpz.unlink(missing_ok=True)
+          PY
+          chmod +x godot-templates/linux_release.x86_64
+          ls -lh godot-templates/
+
+      - name: Godot headless import
+        run: ./godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64 --headless --path godot --import
+
+      - name: Godot headless physics test (gate)
+        run: ./godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64 --headless --path godot -- --physics-test
+
+      - name: Export platform-independent Shipai.pck
+        run: |
+          cat > godot/export_presets.cfg <<'EOF'
+          [preset.0]
+
+          name="Windows Desktop"
+          platform="Windows Desktop"
+          runnable=true
+          advanced_options=false
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter="assets/campus/campus_param.bin, assets/campus/campus_occluders.bin, assets/textures/cloud_noise_3d.bin, assets/models/*.bin, assets/data/campus_data.json, assets/data/materials_meta.json, assets/trees/tree_instances.json, ui/*/*.svg"
+          exclude_filter=""
+          export_path="../dist/Shipai.pck"
+          patches=PackedStringArray()
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          seed=0
+          encrypt_pck=false
+          encrypt_directory=false
+          script_export_mode=2
+
+          [preset.0.options]
+
+          custom_template/debug=""
+          custom_template/release=""
+          debug/export_console_wrapper=1
+          binary_format/embed_pck=false
+          texture_format/s3tc_bptc=true
+          texture_format/etc2_astc=false
+          binary_format/architecture="x86_64"
+          EOF
+          mkdir -p dist
+          ./godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64 --headless --path godot --export-pack "Windows Desktop" ../dist/Shipai.pck
+          rm -f godot/export_presets.cfg
+          PCK_SIZE=$(stat -c%s dist/Shipai.pck)
+          echo "Shipai.pck size: ${PCK_SIZE} bytes"
+          test "${PCK_SIZE}" -gt 52428800
+
+      - name: Package max-compression Windows x64 & Linux x64 ZIP archives
+        run: |
+          mkdir -p dist/stage-win dist/stage-linux
+          cp godot-templates/windows_release_x86_64.exe dist/stage-win/Shipai.exe
+          cp dist/Shipai.pck dist/stage-win/Shipai.pck
+          cp godot-templates/linux_release.x86_64 dist/stage-linux/Shipai.x86_64
+          chmod +x dist/stage-linux/Shipai.x86_64
+          cp dist/Shipai.pck dist/stage-linux/Shipai.pck
+
+          (cd dist/stage-win && 7z a -tzip -mm=Deflate -mx=9 -mfb=258 -mpass=15 ../Shipai-Godot-Windows-x64.zip Shipai.exe Shipai.pck)
+          (cd dist/stage-linux && 7z a -tzip -mm=Deflate -mx=9 -mfb=258 -mpass=15 ../Shipai-Godot-Linux-x64.zip Shipai.x86_64 Shipai.pck)
+          (cd dist && sha256sum Shipai-Godot-Windows-x64.zip Shipai-Godot-Linux-x64.zip > SHA256SUMS.txt)
+          ls -lh dist/*.zip dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: shipai-godot-release-zips
+          path: |
+            dist/Shipai-Godot-Windows-x64.zip
+            dist/Shipai-Godot-Linux-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_TITLE: ${{ inputs.release_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+            IS_DRAFT="${INPUT_DRAFT}"
+            IS_PRERELEASE="${INPUT_PRERELEASE}"
+          else
+            TAG="${REF_NAME}"
+            IS_DRAFT="false"
+            IS_PRERELEASE="false"
+          fi
+          TITLE="${INPUT_TITLE:-聚清漫游 Godot 4.7 (${TAG})}"
+
+          cat > dist/RELEASE_NOTES.md <<EOF
+          ## 聚清漫游 · 华师附中石牌校区（Godot 4.7 Forward+）
+
+          | 平台 | 文件 | 启动方式 |
+          | --- | --- | --- |
+          | **Windows 10+ (x64)** | \`Shipai-Godot-Windows-x64.zip\` | 完整解压后双击 \`Shipai.exe\`（保留同目录 \`Shipai.pck\`） |
+          | **Linux (x64)** | \`Shipai-Godot-Linux-x64.zip\` | 完整解压后运行 \`./Shipai.x86_64\`（保留同目录 \`Shipai.pck\`） |
+
+          校验值见 \`SHA256SUMS.txt\`。包内含 \`Shipai.pck\`、\`VoxelGICore\`、CC0 实拍树木与 3D 一体机 AI 权重（Generals.io & DouZero FP16）。
+          EOF
+
+          ASSETS=(
+            dist/Shipai-Godot-Windows-x64.zip
+            dist/Shipai-Godot-Linux-x64.zip
+            dist/SHA256SUMS.txt
+          )
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; updating assets..."
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
+          else
+            ARGS=(
+              release create "${TAG}" "${ASSETS[@]}"
+              --title "${TITLE}"
+              --notes-file dist/RELEASE_NOTES.md
+            )
+            if [ "${IS_DRAFT}" = "true" ]; then ARGS+=(--draft); fi
+            if [ "${IS_PRERELEASE}" = "true" ]; then ARGS+=(--prerelease); fi
+            gh "${ARGS[@]}"
+          fi
