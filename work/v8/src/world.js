@@ -24,13 +24,36 @@ export class World {
     this.parts={};this.obstacles=[];this.seats=[];this.materials={};this.labs=[];this.slopes=[]
     // Layout stream after the legacy canvas passes. Keep it independent of image resolution.
     this.seed=879034757
-    for(const name of ['light','leaf','water']){
+    for(const name of ['light','leaf','water','mirror']){
       const opts={vertexColors:true,name}
       this.materials[name]=name==='light'?new T.MeshBasicMaterial(opts):name==='leaf'?
-        new T.MeshLambertMaterial({...opts,side:T.DoubleSide}):new T.MeshStandardMaterial({...opts,roughness:.135})
+        new T.MeshLambertMaterial({...opts,side:T.DoubleSide}):name==='mirror'?
+        new T.MeshStandardMaterial({...opts,roughness:.04,metalness:.95}):new T.MeshStandardMaterial({...opts,roughness:.135})
     }
     this.scales=finishes(this.materials);this.group('场地')
     this.labels=new Map();this.newAtlas()
+  }
+  enableLv2(){
+    this.lv2Enabled=true
+    this.lv2Prims=[]
+    this.lv2PrimMap=new Map()
+    this.lv2Batches={}
+  }
+  registerLv2Prim(geo){
+    let id=this.lv2PrimMap.get(geo)
+    if(id!==undefined)return id
+    const pos=geo.attributes.position,norm=geo.attributes.normal,uv=geo.attributes.uv
+    const idx=geo.index?Array.from(geo.index.array):Array.from({length:pos.count},(_,i)=>i)
+    const verts=new Float32Array(pos.count*8)
+    for(let i=0;i<pos.count;i++){
+      verts[i*8]=pos.getX(i);verts[i*8+1]=pos.getY(i);verts[i*8+2]=pos.getZ(i)
+      verts[i*8+3]=norm?norm.getX(i):0;verts[i*8+4]=norm?norm.getY(i):1;verts[i*8+5]=norm?norm.getZ(i):0
+      verts[i*8+6]=uv?uv.getX(i):0;verts[i*8+7]=uv?uv.getY(i):0
+    }
+    id=this.lv2Prims.length
+    this.lv2Prims.push({verts,indices:new Uint32Array(idx),vertexCount:pos.count,indexCount:idx.length})
+    this.lv2PrimMap.set(geo,id)
+    return id
   }
   newAtlas(){
     this.page=(this.page||0)+1
@@ -55,24 +78,100 @@ export class World {
     try {fn()} finally {this.plan=old}
   }
   batch(mat){return this.now[mat]??={p:[],n:[],c:[],u:[],i:[]}}
-  add(geo,x,y,z,w,h,d,color,a=0,mat='plain',rot=null,uv=null){
+  add(geo,x,y,z,w,h,d,color,a=0,mat='plain',rot=null,uv=null,normalCenter=null){
     const f=this.frame,b=this.batch(mat); c.set(color)
     const px=f.x+f.c*x+f.s*z,pz=f.z-f.s*x+f.c*z
     q.setFromAxisAngle(yaxis,f.a+a);if(rot)q.multiply(rot)
     m.compose(v.set(px,y+(this.levelY||0),pz),q,new T.Vector3(w,h,d))
     if(this.plan){const {x,z,k}=this.plan;m.premultiply(new T.Matrix4().makeScale(k,1,k).setPosition(x*(1-k),0,z*(1-k)))}
+    let ncx=0,ncy=0,ncz=0
+    if(normalCenter){
+      ncx=f.x+f.c*normalCenter.x+f.s*normalCenter.z
+      ncy=normalCenter.y+(this.levelY||0)
+      ncz=f.z-f.s*normalCenter.x+f.c*normalCenter.z
+      if(this.plan){const {x:px0,z:pz0,k:pk}=this.plan;ncx=px0+(ncx-px0)*pk;ncz=pz0+(ncz-pz0)*pk}
+    }
     const nm=new T.Matrix3().getNormalMatrix(m),e=geo.attributes,n0=b.p.length/3
     const repeat=this.scales[mat]||0
     const upright=['ceramic','tiles','mosaic','reeds','brushed','plaster'].includes(mat)
     const grain=mat==='oak'||mat==='wood'
     const angle=f.a+a,ss=sin(angle),cc=cos(angle)
+    if(this.lv2Enabled){
+      const primId=this.registerLv2Prim(geo)
+      const gMap=this.lv2Batches[this.name]??={}
+      const list=gMap[mat]??=[]
+      const hasUv=!!uv
+      const tall=h>Math.max(w,d)
+      const isAlongZ=geo===unit?d>w:(geo.userData.alongZ??true)
+      const hasRot=!!rot
+      const isCyl=!upright&&mat!=='hedge'?false:(geo.type==='CylinderGeometry'&&!!e.uv)
+      const isArc=!!geo.userData.arcLength&&!!e.uv
+      const isHedgeBox=mat==='hedge'&&!!geo.parameters?.width&&geo!==unit&&!!e.uv
+      const isUprightWall=upright&&geo===unit
+      let uvMode=0
+      let cylRun=0
+      let ux=0,uy=0,uw=0,uh=0
+      if(repeat){
+        if(grain)uvMode=3
+        else if(isArc)uvMode=4
+        else if(isCyl){
+          uvMode=5
+          const strips=mat==='mosaic'?16:mat==='ceramic'?24:mat==='reeds'?22:1
+          cylRun=Math.max(1,Math.round(Math.PI*Math.sqrt(2*(w*w+d*d))*strips/repeat))/strips
+        }else if(isHedgeBox){
+          uvMode=6
+          ux=geo.parameters.width;uy=geo.parameters.height;uw=geo.parameters.depth
+        }else if(isUprightWall)uvMode=7
+        else uvMode=2
+      }else if(hasUv){
+        uvMode=1;ux=uv.x;uy=uv.y;uw=uv.w;uh=uv.h
+      }
+      let fl=0
+      if(hasUv)fl|=1
+      if(geo===unit)fl|=2
+      if(mat==='leaf')fl|=4
+      if(isAlongZ)fl|=8
+      if(hasRot)fl|=16
+      if(normalCenter)fl|=32
+      if(tall)fl|=64
+      if(isCyl)fl|=128
+      if(isHedgeBox)fl|=256
+      if(isArc)fl|=512
+      if(upright)fl|=1024
+      const aoByte=normalCenter?Math.max(0,Math.min(255,Math.round(normalCenter.ao*255))):255
+      const r8=Math.max(0,Math.min(255,Math.round(c.r*255)))
+      const g8=Math.max(0,Math.min(255,Math.round(c.g*255)))
+      const b8=Math.max(0,Math.min(255,Math.round(c.b*255)))
+      list.push({
+        m:m.elements.slice(),
+        nm:nm.elements.slice(),
+        uv:[ux,uy,uw,uh],
+        nc:normalCenter?[ncx,ncy,ncz,normalCenter.r]:[0,0,0,1],
+        e0:[px,y+(this.levelY||0),pz,repeat],
+        e1:[ss,cc,w,normalCenter?normalCenter.blend:cylRun],
+        col:(r8)|(g8<<8)|(b8<<16)|(255<<24),
+        flags:(fl|(uvMode<<16)|(aoByte<<24))>>>0,
+        primId,h,d
+      })
+    }
     for(let i=0;i<e.position.count;i++){
       v.fromBufferAttribute(e.position,i).applyMatrix4(m)
       b.p.push(v.x,v.y,v.z)
       const p=v.x,py=v.y,t=v.z
       v.fromBufferAttribute(e.normal,i).applyMatrix3(nm).normalize()
+      let ao=1
+      if(normalCenter){
+        const ox=p-ncx,oy=py-ncy+0.18*normalCenter.r,oz=t-ncz
+        const olen=Math.hypot(ox,oy,oz)
+        if(olen>1e-5){
+          const blend=normalCenter.blend
+          v.set(v.x*(1-blend)+(ox/olen)*blend,v.y*(1-blend)+(oy/olen)*blend,v.z*(1-blend)+(oz/olen)*blend).normalize()
+        }
+        const dist=Math.hypot(p-ncx,py-ncy,t-ncz)
+        ao=normalCenter.ao+(1-normalCenter.ao)*Math.min(1,dist/Math.max(0.05,normalCenter.r))
+      }
       b.n.push(v.x,v.y,v.z)
-      const k=uv?1:mat==='leaf'?(.85+.14*e.position.getY(i)):geo===unit&&h>1.2&&v.y<.4?(e.position.getY(i)<0?.84:1):1
+      const k=(uv?1:mat==='leaf'?(.85+.14*e.position.getY(i)):geo===unit&&h>1.2&&v.y<.4?(e.position.getY(i)<0?.84:1):1)*ao
       b.c.push(Math.round(255*c.r*k),Math.round(255*c.g*k),Math.round(255*c.b*k))
       if(repeat){
         const top=Math.abs(v.y)>.7
@@ -103,7 +202,19 @@ export class World {
     if(geo.index){const arr=geo.index.array;for(let i=0;i<arr.length;i++)b.i.push(n0+arr[i])}
     else for(let i=0;i<e.position.count;i++)b.i.push(n0+i)
   }
-  box(x,y,z,w,h,d,col,a=0,mat='plain'){this.add(unit,x,y,z,w,h,d,col,a,mat)}
+  box(x,y,z,w,h,d,col,a=0,mat='plain'){
+    if(mat==='grass'&&w<200&&d<200&&w>=1.2&&d>=1.2){
+      const topY=y+(this.levelY||0)+h*.5
+      if(topY<1.2){
+        const f=this.frame
+        let cx=f.x+f.c*x+f.s*z,cz=f.z-f.s*x+f.c*z
+        let dx=w,dz=d
+        if(this.plan){const {x:px0,z:pz0,k:pk}=this.plan;cx=px0+(cx-px0)*pk;cz=pz0+(cz-pz0)*pk;dx*=pk;dz*=pk}
+        ;(this.grassBeds??=[]).push({cx,cz,dx,dz,angle:f.a+a,topY,col,isTurf:(dx>40||dz>40)})
+      }
+    }
+    this.add(unit,x,y,z,w,h,d,col,a,mat)
+  }
   // Local +Z is the sitter's forward. The camera instead measures yaw from -Z.
   seat(x,y,z,a,kind){
     const f=this.frame,p=this.plan,heading=f.a+a
@@ -163,6 +274,7 @@ export class World {
         geo.setAttribute('color',new T.Uint8BufferAttribute(b.c,3,true))
         if(b.u.length)geo.setAttribute('uv',new T.Float32BufferAttribute(b.u,2))
         geo.setIndex(b.i)
+        if(this.lv2Enabled)geo.userData.lv2Key={group:name,mat}
         const o=new T.Mesh(geo,this.materials[mat]);o.name=name+' · '+mat
         o.castShadow=!mat.startsWith('label')&&!['light','water','grass','terrazzo','runner','micro'].includes(mat)&&name!=='天际线'
         o.receiveShadow=name!=='天际线';g.add(o);delete mats[mat]

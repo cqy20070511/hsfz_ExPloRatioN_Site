@@ -1,4 +1,5 @@
 // Observations from open day and the first-semester album. Local +Z points toward the front gate.
+import * as T from 'three'
 import {kapoks} from './kapok.js'
 const {sin,cos,PI}=Math
 export function forecourt(w){
@@ -39,15 +40,25 @@ export function forecourt(w){
   w.box(0,.050,58.79,20,.016,14.71,'#948c83',0,'stone')
   for(let k=-16;k<=16;k++)w.box(k*.604,.062,58.79,.052,.006,14.72,'#f6f0e5')
   w.at(0,60.55,0,()=>{
-    w.box(0,.105,0,6.41,.13,6.52,'#312f2d',0,'granite')
-    w.box(0,.176,0,6.23,.042,6.36,'#293f3f',0,'water')
+    const flatUp=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),-PI/2)
+    // Recessed lower square basin (bed top y=0.070, water y=0.197 -> 12.7 cm real depth, no double-sheet)
+    w.box(0,.064,0,6.23,.012,6.36,'#262b28',0,'granite')
+    for(const s of [-1,1])w.box(0,.1325,s*3.215,6.41,.185,.09,'#393735',0,'granite')
+    for(const s of [-1,1])w.box(s*3.16,.1325,0,.09,.185,6.34,'#393735',0,'granite')
     for(let i=-3;i<=3;i++){
-      w.box(0,.198,i*.88,6.23,.004,.012,'#9c9a84')
-      w.box(i*.88,.197,0,.012,.004,6.36,'#9c9a84')
+      w.box(0,.074,i*.88,6.21,.008,.018,'#7f7c6c')
+      w.box(i*.88,.074,0,.018,.008,6.34,'#7f7c6c')
     }
+    w.add(new T.PlaneGeometry(6.23,6.36),0,.197,0,1,1,1,'#293f3f',0,'water',flatUp)
+    // Recessed upper circular cloud basin (floor top y=0.495, water y=0.652 -> 15.7 cm real depth, single sheet)
     w.cyl(0,.319,0,2.65,2.38,.28,'#9f8e80',72,'granite')
-    w.cyl(0,.514,0,2.426,2.656,.187,'#aa998d',72,'granite')
-    w.cyl(0,.63,0,2.39,2.426,.063,'#65554d',72,'water')
+    w.cyl(0,.475,0,2.40,2.52,.04,'#4e4842',72,'granite')
+    const rimShape=new T.Shape();rimShape.absarc(0,0,2.58,0,PI*2,false)
+    const rimHole=new T.Path();rimHole.absarc(0,0,2.32,0,PI*2,true)
+    rimShape.holes.push(rimHole)
+    w.add(new T.ExtrudeGeometry(rimShape,{depth:.213,bevelEnabled:false,curveSegments:72}),0,.459,0,1,1,1,'#aa998d',0,'granite',flatUp)
+    w.cyl(0,.572,0,.65,.69,.165,'#5a524c',42,'granite')
+    w.add(new T.CircleGeometry(2.34,72),0,.652,0,1,1,1,'#3b4a46',0,'water',flatUp)
     w.cyl(0,.666,0,.65,.68,.027,'#473e3b',42,'metal')
     for(let i=0;i<21;i++)w.at(0,0,i*2*PI/21,()=>{
       let t=sin(i*3.65)*.038,col=['#f0d8c4','#d0c0b6','#ddd6cc','#c5afa5'][i%4]
@@ -60,26 +71,28 @@ export function forecourt(w){
     w.hit(0,.341,0,6.32,.62,6.46)
   })
   w.group('聚清园 · 锦鲤')
-  // Low relief fish just under the visual surface of the water, with alternating scale patches.
+  // Koi swimming naturally underwater (0.17-0.40m below water surface at y=0.0915, well above the -1.18m pond bed).
   for(let s of [-1,1])for(let j=0;j<13;j++){
     const x=s*(5.55+1.51*sin(2.394*j)),z=2.96*cos(1.736*j)
+    const depth=.17+.23*((j*7+(s>0?4:0))%13)/12
+    const dy=-(depth+.015)
     w.at(x,z,s*j*1.62+.76,()=>{
       const col=j%3?'#e87b32':'#dcd2b0',spot=j%3?'#f9c88e':'#dc5c27'
-      w.ball(0,.091,0,.066,.021,.204,col)
+      w.ball(0,.091+dy,0,.066,.021,.204,col)
       for(let a of [-1,1]){
-        w.at(a*.027,-.206,-a*.58,()=>w.ball(0,.093,0,.026,.009,.081,spot))
-        w.ball(a*.07,.095,.054,.044,.008,.048,spot)
-        w.ball(a*.036,.105,.132,.009,.008,.009,'#271d21')
+        w.at(a*.027,-.206,-a*.58,()=>w.ball(0,.093+dy,0,.026,.009,.081,spot))
+        w.ball(a*.07,.095+dy,.054,.044,.008,.048,spot)
+        w.ball(a*.036,.105+dy,.132,.009,.008,.009,'#271d21')
       }
-      w.ball(0,.107,.059,.052,.011,.069,spot)
-      w.ball(.011,.106,-.058,.033,.008,.052,spot)
+      w.ball(0,.107+dy,.059,.052,.011,.069,spot)
+      w.ball(.011,.106+dy,-.058,.033,.008,.052,spot)
     })
   }
 
   w.group('进德楼 · 前坪信息屏')
-  w.wall(-5.36,1.14,58.36,.58,2.18,.58,'#828789',0,'metal')
+  w.wall(-5.36,.735,58.36,.58,1.37,.28,'#828789',0,'metal')
   w.box(-5.36,2.61,58.36,3.91,2.41,.29,'#969995',0,'brushed')
-  w.box(-5.36,2.61,58.522,3.73,2.26,.07,'#b71a28',0,'light')
+  w.box(-5.36,2.61,58.522,3.73,2.26,.07,'#b71a28',0,'paint')
   w.sign('华南师范大学附属中学',-5.36,2.943,58.57,3.46,.42,'#fff4d4')
   w.sign('进德修业   格物致知',-5.36,2.405,58.57,2.97,.357,'#fff2cd')
   for(let j=0;j<24;j++)w.box(-5.36,1.54+j*.092,58.558,3.67,.008,.006,'#8e1726')

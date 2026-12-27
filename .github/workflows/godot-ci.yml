@@ -1,0 +1,83 @@
+name: Godot CI
+
+on:
+  push:
+    branches: [godot]
+  pull_request:
+    branches: [godot]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.7.2-stable"
+
+jobs:
+  verify-godot:
+    name: Export Assets, Import & Physics Test (Linux x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure no derived Godot assets are committed
+        run: |
+          if [ -n "$(git ls-files godot/assets godot/.godot)" ]; then
+            echo "::error::Derived binary assets must not be committed under godot/assets or godot/.godot"
+            git ls-files godot/assets godot/.godot
+            exit 1
+          fi
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            zstd python3-numpy python3-pil unzip curl
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: work/package-lock.json
+
+      - name: Install Node export dependencies
+        run: npm ci --prefix work
+
+      - name: Ensure Chrome/Chromium is available for headless export
+        run: |
+          if command -v google-chrome >/dev/null || command -v chromium >/dev/null || command -v chromium-browser >/dev/null; then
+            echo "System Chrome/Chromium found."
+          else
+            npx --prefix work playwright-core install chromium
+          fi
+
+      - name: Export parametric campus
+        run: node work/v8/exportCpp.cjs
+
+      - name: Build Godot assets
+        run: python3 tools/buildGodotAssets.py
+
+      - name: Cache Godot binary
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: godot-bin
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+
+      - name: Download Godot ${{ env.GODOT_VERSION }}
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p godot-bin
+          curl -fSL -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip -d godot-bin
+          rm -f godot.zip
+          chmod +x "godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64"
+
+      - name: Godot headless import
+        run: ./godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64 --headless --path godot --import
+
+      - name: Godot headless physics test
+        run: ./godot-bin/Godot_v${GODOT_VERSION}_linux.x86_64 --headless --path godot -- --physics-test

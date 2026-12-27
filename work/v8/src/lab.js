@@ -451,11 +451,11 @@ function gallery(w,j){
   w.box(0,y,9.04,3.377,3.377,.116,'#302e31')
   for(let i=0;i<60;i++){
     const a=i*pi/30,r=i%5===0?.077:.024,x=1.436*Math.sin(a),v=y+1.436*Math.cos(a)
-    w.beam(x,v,Z-.019,x,v,Z+.006,r,'#fff8e8',10,'light')
+    w.beam(x,v,Z-.019,x,v,Z+.006,r,'#fff8e8',10,'paint')
   }
   for(const [a,r,depth,radius,color] of [[9.67/12, .828,.038,.065,'#4994ff'],[40/60,1.19,.112,.045,'#41e09a'],[16/60,1.334,.167,.024,'#fd3432']]){
     const u=Math.sin(a*2*pi),v=Math.cos(a*2*pi)
-    w.beam(-.157*u,y-.157*v,Z+depth,r*u,y+r*v,Z+depth,radius,color,8,'light')
+    w.beam(-.157*u,y-.157*v,Z+depth,r*u,y+r*v,Z+depth,radius,color,8,'paint')
   }
   w.ball(0,y,Z+.207,.115,.115,.048,'#eed290','metal')
   ;[...'严谨求实'].forEach((ch,i)=>{

@@ -1,73 +1,91 @@
-# 从源码构建聚清漫游
+# 从源码构建聚清漫游（Godot 4.7 Forward+）
 
-以下命令均在仓库根目录用 Windows 版 PowerShell 7 运行。建议使用简短的纯英文检出路径，减少 Android 构建工具遇到路径过长或字符编码问题的概率。
+本分支仅维护 **Godot 4.7 Forward+** 桌面版（Linux x64 / Windows 10+ x64）。派生二进制资产（`godot/assets/`、`godot/.godot/`、`work/v8/cppExport/`）不会提交到 Git，首次检出后需在本地构建。
 
-## 只更新网页版
+## 环境要求
 
-使用 Node.js 24 和 npm。首次检出后安装依赖，之后可直接运行第二行。
+| 依赖 | 用途 | 必需 |
+| --- | --- | --- |
+| **Godot 4.7.2+**（standard 版） | 导入资产、运行与导出 `.pck` | 是 |
+| **Node.js 24** + 本机 **Chrome / Chromium** | 运行 `work/v8/exportCpp.cjs` 无头导出参数化场景 | 是 |
+| **Python 3**（全局，含 `numpy`、`Pillow`） | 运行 `tools/buildGodotAssets.py` 等离线工具 | 是 |
+| **`zstd`** CLI | 压缩 `campus_param.bin`（SOA） | 是 |
+| **Blender** | 仅首次重编 Poly Haven CC0 实拍树木时使用 | 可选 |
+| **PyTorch**（CUDA） | 仅重新训练 Generals.io 模型（`tools/trainGenerals/train.py`）时使用 | 可选 |
 
-~~~powershell
+## 一键构建与测试
+
+```sh
+# 安装 Node 导出依赖
 npm ci --prefix work
-pwsh -File work/v8/rebuild20.ps1 -Steps Web
-~~~
 
-生成的单文件页面位于 `outputs/校园复原版/聚清漫游.html`，可直接用浏览器打开。要同时生成黑板报图集，使用 `npm run build --prefix work`。网页自动化检查使用 `npm test --prefix work`，需要本机安装 Chrome。
+# 执行完整管线：CC0 树木缓存 -> 场景导出 -> DouZero FP16 权重 -> Godot 资产 -> 无头导入 -> 物理测试
+python3 tools/buildAllGodot.py --test
+```
 
-## 用已保存的 Unity 场景构建
+常用参数：
 
-通过 Unity Hub 安装 `work/v8/ShipaiUnity/ProjectSettings/ProjectVersion.txt` 记录的编辑器版本（本版为 6000.7.1f1），在本机完成激活。Windows 版使用 x86-64 和 Mono。Android 版需安装同一编辑器版本的 Android Build Support、OpenJDK、SDK 和 NDK，在 Unity 的外部工具设置中选用随编辑器安装的工具，并确认 SDK 含 Android API 36。首次使用可能需要联网解析 Unity 包和 Gradle 依赖。
+- `--skip-trees` / `--force-trees`：跳过或强制重建 `.cache/cc0_trees/`
+- `--skip-export`：复用已有的 `work/v8/cppExport/`
+- `--skip-douzero` / `--force-douzero`：跳过或重新下载转换 DouZero WP 权重
+- `--with-students`：额外烘焙并拷贝 `school_day.json` 与 `students.bin`（当前 Godot 客户端默认不读取，省约 21.6 MiB）
+- `--force`：强制重写贴图与资产
+- `--godot-bin <path>`：指定 Godot 可执行文件路径（默认 `godot`）
 
-在 Unity Hub 中打开 `work/v8/ShipaiUnity`，选择 `Assets/Scenes/Shipai.unity` 可预览。运行命令行构建前先保存并关闭工程。脚本默认按 Hub 的标准安装路径查找 Unity。自定义安装可传 `-UnityEditor` 参数或将 `UNITY_EDITOR` 环境变量指向 Unity.exe。
+## 分步命令
 
-~~~powershell
-pwsh -File work/v8/rebuild20.ps1 -Steps Windows
-pwsh -File work/mobile/AndroidBuild.ps1
-py -3.12 work/v8/package20.py
-~~~
+```sh
+# 1. （可选）准备 Poly Haven CC0 实拍树木 -> .cache/cc0_trees/
+python3 tools/prepareCc0Trees.py
 
-Windows 和 Android 可以分开执行。第三行使用 Python 3.12 标准库校验和打包。只打包一项时在命令末尾加 `windows` 或 `unity`。Android 脚本使用同一个工程并切换活动平台，APK 在构建成功后单独复制和校验。下次执行 Windows 构建会自动切回 Win64。Unity 批处理日志位于 `work/v8/logs20/`。
+# 2. 无头导出参数化校园 -> work/v8/cppExport/
+node work/v8/exportCpp.cjs
 
-| 产物 | 路径 |
-| --- | --- |
-| Windows 程序 | `work/v8/ShipaiWindows/Shipai.exe`，运行时保留整个目录 |
-| Windows 压缩包 | `outputs/校园复原版/ShipaiWindows.zip` |
-| Unity 工程压缩包 | `outputs/校园复原版/ShipaiUnity.zip` |
-| Android 横屏安装包 | `outputs/校园复原版/Shipai-Android.apk`，ARM64，Android 8.0 及以上 |
+# 3. （可选）准备 DouZero FP16 权重 -> godot/assets/models/douzero_wp_fp16.bin
+python3 tools/prepareDouzeroWeights.py
 
-工程压缩包包含 Unity 的 Assets、Packages 和 ProjectSettings。重新从网页生成几何和烘焙数据需要完整仓库。脚本使用 Unity 本机签名设置，默认调试签名。自建 APK 与已安装版本的签名不一致时无法覆盖安装。请将自定义签名密钥和密码保留在本机，工程打包脚本遇到自定义签名配置会停止。
+# 4. 生成 Godot 资产（BasisU .import、campus_param.bin、occluders、dynamic_props、cloud_noise_3d.bin）
+python3 tools/buildGodotAssets.py
 
-## 验证本机构建
+# 5. 无头导入并生成 .godot/imported/
+godot --headless --path godot --import
 
-先生成相应平台的成品。以下命令分别检查 Windows 和安卓。
+# 6. 运行物理回归测试（预期 17/17 PASS）
+godot --headless --path godot -- --physics-test
+```
 
-~~~powershell
-pwsh -File work/v8/review20.ps1
-pwsh -File work/mobile/Verify-Apk.ps1
-~~~
+> 说明：不要在一条 Shell 命令中并发或连续依赖未释放 GPU 设备的多个 Godot 实例；独立调用 `--import` 与 `-- --physics-test`。
 
-Windows 测试启动隐藏的游戏进程，在 work/v8/ShipaiChecks 保存游戏截图，并将交互、路线和触控检查结果写入 review12.log。安卓脚本检查 APK 签名、文件对齐、2.1 的版本信息、ARM64 原生库和 Unity 场景文件。自定义 Android 工具路径时用 -BuildTools 指定 36.0.0 目录、-Jdk 指定 OpenJDK 根目录。实际设备上的性能和操作手感需另行测试。
+## 本地运行
 
-## 从网页源码刷新 Unity 场景
+```sh
+godot --path godot
+```
 
-使用本机 Chrome、Node.js 24 和 64 位 Python 3.12。先安装上文的 Unity 和 Android 组件。全量导入会重写生成的网格、材质、贴图和场景，手动编辑这些资产前请另存副本。
+首次进入窗口时，`ParametricCampusBuilder.gd` 会调用 `RenderingDevice` Compute Shader 将 `campus_param.bin`（~7.15 MiB）展开为 `ArrayMesh`（在独显上约 ~2.3 s）；荷塘与进德池 HDR 立方体贴图会在首次应用对应天气时按需异步烘焙（约 8 帧完成）。
 
-~~~powershell
-npm ci --prefix work
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r work/requirements.txt
-pwsh -File work/v8/rebuild20.ps1 -Python .\.venv\Scripts\python.exe
-~~~
+## 可选：`voxelgi_core.res` 与 AI 模型
 
-脚本依次执行 `Export → Maps → Students → Web → Bake → Font → Unity → Android → Package`。
+- **`godot/assets/gi/voxelgi_core.res`**（约 3.14 MiB）：可在 Godot 编辑器中打开场景后选中 `VoxelGICore` 节点重新烘焙保存；缺失时场景仍可正常渲染，但室内间接漫反射会明显变弱。
+- **`godot/assets/models/generals_ffa_fp16.bin`**（约 1.9 MiB）：通过 `tools/trainGenerals/train.py` 训练并导出，可按需在本地生成或复制。
 
-- `Export` 在无界面 Chrome 中生成 `world.bin`、`world.json`、材质贴图和校园交互数据。`Maps` 生成地图，`Students` 校验路线并导出人物和动作。
-- `Web` 打包网页。`Bake` 用场景几何计算 Unity 光照体积，使用 NumPy、SciPy 和 Embreex。`Font` 从仓库内的 Noto Sans SC 字体生成并检查游戏字库。
-- `Unity` 校验导出结果，调用 `ImportCampus.Run` 重建场景并构建 Windows。`Windows` 是可单独选用的步骤，直接使用保存的场景。`Android` 与 `Package` 分别构建 APK 和生成两个 ZIP。
+## 导出独立 `.pck`（分发 / Windows 试玩）
 
-可按以下方式分段运行。`-From` 和 `-To` 均包含指定步骤。单独重跑 `Bake` 需保留同一次导出的 `world.bin` 和 `world.json`。
+在 Godot 编辑器中配置导出预设（`godot/export_presets.cfg`，已 gitignore），在 `include_filter` 中包含：
 
-~~~powershell
-pwsh -File work/v8/rebuild20.ps1 -To Font -Python .\.venv\Scripts\python.exe
-pwsh -File work/v8/rebuild20.ps1 -From Unity -To Unity -Python .\.venv\Scripts\python.exe
-pwsh -File work/v8/rebuild20.ps1 -Steps Android,Package -Python .\.venv\Scripts\python.exe
-~~~
+```text
+assets/campus/campus_param.bin, assets/campus/campus_occluders.bin, assets/textures/cloud_noise_3d.bin, assets/models/*.bin, assets/data/campus_data.json, assets/data/materials_meta.json, assets/trees/tree_instances.json, ui/*/*.svg
+```
+
+然后执行无头导出（压缩方案 B 下预计约 **125 MiB**）：
+
+```sh
+mkdir -p build
+godot --headless --path godot --export-pack "Windows Desktop" ../build/shipai_godot.pck
+```
+
+在 Windows 上搭配官方 Godot 4.7.2 可执行文件启动：
+
+```powershell
+.\Godot_v4.7.2-stable_win64.exe --main-pack .\shipai_godot.pck
+```

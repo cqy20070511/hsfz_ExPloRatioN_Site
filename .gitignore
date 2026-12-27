@@ -6,48 +6,29 @@ __pycache__/
 *.tmp
 .env
 .env.*
+.venv/
 .vscode/
 .vs/
 .idea/
 .DS_Store
 Thumbs.db
 
-# Unity caches and generated IDE files
-[Ll]ibrary/
-[Tt]emp/
-[Oo]bj/
-[Bb]uild/
-[Bb]uilds/
-[Ll]ogs/
-[Uu]ser[Ss]ettings/
-[Mm]emoryCaptures/
-*.csproj
-*.sln
-*.slnx
-*.user
-*.pdb
-*.apk
-*.aab
-*.zip
+# Local secrets & build outputs
 *.keystore
 *.jks
 *.pfx
 *.pem
 *.key
-local.properties
+/build/
+/build-*/
+/dist/
+/.cache/
 
-# Local exports and captures
-/work/mobile/Project/
-/work/v8/ShipaiWindows/
-/work/v8/ShipaiChecks/
-/work/v8/world.bin
-/work/v8/world.json
-/work/v8/*.jpg
-/work/v8/*.png
-/work/v8/examQa/*.jpg
-/work/v8/boardQa/*.jpg
-!/work/v8/boardQa/东503前.jpg
-/work/v8/pbrQa/
-/work/mobilefont/ShipaiSans.ttf
-/outputs/校园复原版/Shipai*/
-.venv/
+# Parametric export intermediates & private assets
+/work/v8/cppExport/
+/work/v8/webSurfaces/heroFace.webp
+
+# Godot 4 caches, generated assets, and local export presets
+/godot/.godot/
+/godot/assets/
+/godot/export_presets.cfg

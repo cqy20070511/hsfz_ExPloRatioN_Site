@@ -646,7 +646,7 @@ export function library(w) {
   function sceneWindow() {
     // A circular frame, layered foliage and a bonsai on a narrow console.
     w.beam(0,2.22,-18.66,0,2.22,-18.49,1.48,walnut,48)
-    w.beam(0,2.22,-18.52,0,2.22,-18.45,1.4,'#d4ebec',48,'light')
+    w.beam(0,2.22,-18.52,0,2.22,-18.45,1.4,'#d4ebec',48,'plain')
     w.beam(0,2.22,-18.42,0,2.22,-18.365,1.37,'#c9e1df',48)
     w.beam(-.56,2.66,-18.37,-.56,2.66,-18.32,.28,'#f9c481',20)
     box(0,.82,-17.95,3.76,.12,.67,walnut)

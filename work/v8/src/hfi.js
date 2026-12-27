@@ -168,7 +168,7 @@ export function international(w){
  })
  function floor(j,y,top){
    w.group('奥翔楼 · '+['毕业墙与 iStudy','国际部课室','讲学厅与办公室'][j])
-   const h=top-y
+   const h=(j<2?top-.216:top)-y
    function plate(x1,x2,z1,z2){b((x1+x2)/2,y-.108,(z1+z2)/2,x2-x1,.216,z2-z1,'#e2dcce','floor')}
    plate(-18,57,-2,7);plate(-18,-6.45,-7,-2);plate(.5,57,-7,-2)
    if(!j)plate(-6.45,.5,-7,-2)
@@ -234,7 +234,7 @@ export function international(w){
      if(k===1&&j===2){
        b(m,y+2.501,-6.825,14.16,4.85,.214,'#693632','oak')
        b(m,y+2.523,-6.639,8.24,3.847,.1,ink)
-       b(m,y+2.55,-6.565,7.89,3.598,.058,'#cbe4df','light')
+       b(m,y+2.55,-6.565,7.89,3.598,.058,'#cbe4df','plain')
        sign('HFI',m,y+2.94,-6.501,3.199,1.81,sea)
        sign('HUA FU INTERNATIONAL',m,y+1.703,-6.498,5.309,.411,ink)
        for(let side of sides)for(let t=0;t<16;t++)b(m+side*(4.62+t*.172),y+2.438,-6.513+.116*(t%2),.192,4.796,.218,t%2?'#8a353b':'#a04947')

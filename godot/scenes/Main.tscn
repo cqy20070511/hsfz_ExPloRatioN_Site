@@ -1,0 +1,54 @@
+[gd_scene load_steps=7 format=3 uid="uid://shipaimainscene"]
+
+[ext_resource type="Script" path="res://scripts/CampusLoader.gd" id="1_loader"]
+[ext_resource type="Script" path="res://scripts/WeatherAtmosphere.gd" id="2_weather"]
+[ext_resource type="Script" path="res://scripts/PlanarReflector.gd" id="3_reflect"]
+[ext_resource type="Script" path="res://scripts/CampusWorld.gd" id="4_world"]
+[ext_resource type="Script" path="res://scripts/PlayerController.gd" id="5_player"]
+[ext_resource type="Script" path="res://scripts/CampusUi.gd" id="6_ui"]
+
+[node name="Main" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+
+[node name="CampusLoader" type="Node3D" parent="."]
+script = ExtResource("1_loader")
+
+[node name="WeatherAtmosphere" type="Node" parent="." node_paths=PackedStringArray("world_env", "sun_light", "campus_loader", "camera_node")]
+script = ExtResource("2_weather")
+world_env = NodePath("../WorldEnvironment")
+sun_light = NodePath("../DirectionalLight3D")
+campus_loader = NodePath("../CampusLoader")
+camera_node = NodePath("../PlayerController/Camera3D")
+
+[node name="PlanarReflector" type="Node" parent="." node_paths=PackedStringArray("main_camera", "campus_loader", "weather")]
+script = ExtResource("3_reflect")
+main_camera = NodePath("../PlayerController/Camera3D")
+campus_loader = NodePath("../CampusLoader")
+weather = NodePath("../WeatherAtmosphere")
+
+[node name="CampusWorld" type="Node" parent="." node_paths=PackedStringArray("campus_loader")]
+script = ExtResource("4_world")
+campus_loader = NodePath("../CampusLoader")
+
+[node name="PlayerController" type="Node3D" parent="." node_paths=PackedStringArray("camera", "weather", "campus_loader", "campus_world", "campus_ui")]
+script = ExtResource("5_player")
+camera = NodePath("Camera3D")
+weather = NodePath("../WeatherAtmosphere")
+campus_loader = NodePath("../CampusLoader")
+campus_world = NodePath("../CampusWorld")
+campus_ui = NodePath("../CampusUi")
+
+[node name="Camera3D" type="Camera3D" parent="PlayerController"]
+current = true
+fov = 64.0
+near = 0.12
+far = 1600.0
+
+[node name="CampusUi" type="CanvasLayer" parent="." node_paths=PackedStringArray("player", "weather", "campus_world")]
+script = ExtResource("6_ui")
+player = NodePath("../PlayerController")
+weather = NodePath("../WeatherAtmosphere")
+campus_world = NodePath("../CampusWorld")

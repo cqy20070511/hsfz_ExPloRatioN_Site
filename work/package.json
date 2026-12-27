@@ -8,7 +8,7 @@
   "name": "shipai-campus",
   "version": "2.1.0",
   "scripts": {
-    "build": "cd v8 && node prepare20.cjs web && node schoolBoards/gallery.cjs",
-    "test": "cd v8 && node examQa/play.cjs && node examQa/phone.cjs && node northEdgeCheck.cjs"
+    "export": "node v8/exportCpp.cjs",
+    "students": "node v8/bakeStudents.cjs --out v8/cppExport"
   }
 }

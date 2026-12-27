@@ -138,14 +138,19 @@ export function setGymShow(model,on=true){
   if(!state.fx){
     const fx=state.fx=new T.Group();group.add(fx);fx.position.set(-84-1.4*cos,F,-42-1.4*sin);fx.rotation.y=-.34;fx.scale.set(.79,1,.79)
     const mesh=new T.CylinderGeometry(.1,1.9,1,32,1,true)
+    const beamColors=[0x409bff,0xab79ff,0xff84c7,0x6296ff]
+    const beamMats=beamColors.map((hex,k)=>{
+      const m=new T.ShaderMaterial({transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+        uniforms:{tint:{value:new T.Color(hex)}},
+        vertexShader:'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+        fragmentShader:'uniform vec3 tint;varying vec2 u;void main(){gl_FragColor=vec4(tint,.045+.34*pow(u.y,3.));}'})
+      m.name=`舞台追光 · ${k+1}`
+      return m
+    })
     for(let i=0;i<8;i++){
       const a=new T.Vector3((i-3.5)*2.06,9.13,i%2?-26.95:-22.5)
       const b=new T.Vector3(a.x*.78,1.2,-24.61+Math.sin(i)*1.53)
-      const m=new T.ShaderMaterial({transparent:true,depthWrite:false,blending:T.AdditiveBlending,
-        uniforms:{tint:{value:new T.Color([0x409bff,0xab79ff,0xff84c7,0x6296ff][i%4])}},
-        vertexShader:'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-        fragmentShader:'uniform vec3 tint;varying vec2 u;void main(){gl_FragColor=vec4(tint,.045+.34*pow(u.y,3.));}'})
-      const beam=new T.Mesh(mesh,m);beam.position.lerpVectors(a,b,.5);beam.scale.y=a.distanceTo(b)
+      const beam=new T.Mesh(mesh,beamMats[i%4]);beam.position.lerpVectors(a,b,.5);beam.scale.y=a.distanceTo(b)
       beam.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),a.sub(b).normalize());fx.add(beam)
     }
   }
@@ -231,7 +236,7 @@ export function auditorium(w) {
   row(28,1.25,x=>rod(x,4.25,25.72,x,5.52,25.72,.039,steel))
   text('培 养 为 民 族 复 兴 而 努 力 学 习 的 现 代 人',0,4.84,25.59,27.52,1.29,'#ffe4a1','#bd1834',pi)
   row(5,6.8,x=>{
-    glow(x,9.45,33.56,4.99,3.43,.075,'#b2e5ea')
+    box(x,9.45,33.56,4.99,3.43,.075,'#b2e5ea','glazing')
     for(let j=-2;j<=2;j++)box(x+j*1.21,9.44,33.47,.096,3.48,.157,'#f6e1bf')
     box(x,9.76,33.47,5,.09,.157,'#f6e1bf')
   })
@@ -349,7 +354,7 @@ export function auditorium(w) {
   }
   for(let i=0;i<7;i++){
     const y=up*(i+1)/7,z=-18.74-(i+.5)*2.21/7
-    box(0,y/2,z,5.5,y,.316,'#733f33')
+    box(0,(y-.024)/2,z,5.5,y-.024,.316,'#733f33')
     box(0,y-.012,z,5.5,.024,.328,'#d58b53','wood')
     box(0,y-.012,z+.14,5.51,.028,.032,'#f3d99d')
   }
@@ -417,7 +422,7 @@ export function auditorium(w) {
   }
   // Folded valance and lighting bridges.
   box(0,13.31,-22.56,22.92,2.37,.73,cream)
-  row(70,.302,(x,k)=>box(x,11.29,-22.45,.34,2.56,.36,k%2?'#7f1830':'#971729'))
+  row(70,.302,(x,k)=>box(x,11.29,k%2?-22.45:-22.43,.34,2.56,.36,k%2?'#7f1830':'#971729'))
   box(0,11.03,-22.14,17.96,1.41,.27,black)
   text('华南师范大学附属中学   ·   校园艺术节',0,11.04,-21.969,16.79,1.11,'#ff472e','#220f1e')
   function spot(x,y,z,t,colour){

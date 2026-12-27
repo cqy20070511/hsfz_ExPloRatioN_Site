@@ -14,14 +14,14 @@ const frond=(()=>{
   return g
 })()
 function palm(w,x,z,H=9){
-  w.add(new T.CylinderGeometry(.5,1,1,12),x,H*.45,z,.28,H*.9,.28,'#b9a18b',0,'bark',null,{x:0,y:0,w:1.55,h:H*.67})
+  w.add(new T.CylinderGeometry(.5,1,1,18),x,H*.45,z,.28,H*.9,.28,'#b9a18b',0,'palmBark',null,{x:0,y:0,w:1.8,h:H*.85})
   w.hit(x,H*.42,z,.39,H*.84,.39)
   for(let j=1;j<H*3.35;j++){
     const y=.24*j,r=.285-y*.14/(H*.9)
-    w.cyl(x,y,z,r,r+.007,.031,j%4===0?'#8d7f6b':'#9d8970',10)
+    w.add(new T.CylinderGeometry(r,r+.007,1,14),x,y,z,1,.031,1,j%4===0?'#8d7f6b':'#9d8970',0,'palmBark',null,{x:0,y:j*.17,w:1.6,h:.08})
   }
-  w.cyl(x,H*.925,z,.19,.15,H*.16,'#7c914a')
-  for(let k=0;k<8;k++)w.cyl(x,H*.87-k*.29,z,.17+.006*k,.176+.006*k,.065,'#624c42',9)
+  w.cyl(x,H*.925,z,.19,.15,H*.16,'#7c914a',16)
+  for(let k=0;k<8;k++)w.add(new T.CylinderGeometry(.17+.006*k,.176+.006*k,1,12),x,H*.87-k*.29,z,1,.065,1,'#624c42',0,'palmBark',null,{x:0,y:k*.21,w:1.6,h:.08})
   for(let k=0;k<16;k++){
     const a=k*2.4,L=(k<10?2.9:2.12)+w.rand()*.94
     w.rand() // original palm colour sample
@@ -73,7 +73,12 @@ function grainSurface(w,key,stone){
   for(let i=0;i<(stone?12500:10100);i++){
     const x=r()*n,y=r()*n,d=stone?.66+r()*2.1:2+r()*3
     c.fillStyle=stone?(r()<.61?'#483c325b':'#ffffffb9'):(r()<.44?'#4237378c':'#ffffffbe')
-    c.beginPath();c.moveTo(x,y);c.lineTo(x+d,y-d*.68);c.lineTo(x+d*.73,y+d*.76);c.lineTo(x-d*.39,y+d*.32);c.fill()
+    const oxs=x<4?[0,n]:x>n-4?[0,-n]:[0]
+    const oys=y<4?[0,n]:y>n-4?[0,-n]:[0]
+    for(const ox of oxs)for(const oy of oys){
+      const px=x+ox,py=y+oy
+      c.beginPath();c.moveTo(px,py);c.lineTo(px+d,py-d*.68);c.lineTo(px+d*.73,py+d*.76);c.lineTo(px-d*.39,py+d*.32);c.fill()
+    }
   }
   const tex=new T.CanvasTexture(el)
   tex.colorSpace=T.SRGBColorSpace; tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.anisotropy=4
@@ -81,6 +86,48 @@ function grainSurface(w,key,stone){
   if(!stone)w.scales[key]=1.33
 }
 const orb=new T.SphereGeometry(1,28,18)
+const flatTurn=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),-pi/2)
+function holedRect(w,x0,x1,z0,z1,yBot,h,holeR,col,mat='plain',segs=56){
+  const shape=new T.Shape()
+  shape.moveTo(x0,-z1);shape.lineTo(x1,-z1);shape.lineTo(x1,-z0);shape.lineTo(x0,-z0);shape.closePath()
+  const hole=new T.Path();hole.absarc(0,0,holeR,0,2*pi,true);shape.holes.push(hole)
+  const g=new T.ExtrudeGeometry(shape,{depth:h,bevelEnabled:false,curveSegments:segs})
+  w.add(g,0,yBot,0,1,1,1,col,0,mat,flatTurn)
+}
+function annulus(w,rIn,rOut,yBot,h,col,mat='plain',segs=56){
+  const shape=new T.Shape();shape.absarc(0,0,rOut,0,2*pi,false)
+  const hole=new T.Path();hole.absarc(0,0,rIn,0,2*pi,true);shape.holes.push(hole)
+  const g=new T.ExtrudeGeometry(shape,{depth:h,bevelEnabled:false,curveSegments:segs})
+  w.add(g,0,yBot,0,1,1,1,col,0,mat,flatTurn)
+}
+function pondBowl(rOut,yEdge,yCenter,rFlat,segR=8,segA=72){
+  const v=[0,yCenter,0],t=[]
+  for(let ri=1;ri<=segR;ri++){
+    const r=rOut*ri/segR
+    const u=Math.max(0,Math.min(1,(r-rFlat)/Math.max(0.01,rOut-rFlat)))
+    const s=u*u*(3-2*u)
+    const y=yCenter+(yEdge-yCenter)*s
+    for(let ai=0;ai<segA;ai++){
+      const a=2*pi*ai/segA
+      v.push(r*cos(a),y,r*sin(a))
+    }
+  }
+  for(let ai=0;ai<segA;ai++){
+    const a1=(ai+1)%segA
+    t.push(0,1+a1,1+ai)
+  }
+  for(let ri=1;ri<segR;ri++){
+    const b0=1+(ri-1)*segA,b1=1+ri*segA
+    for(let ai=0;ai<segA;ai++){
+      const a1=(ai+1)%segA
+      const c00=b0+ai,c01=b0+a1,c10=b1+ai,c11=b1+a1
+      t.push(c00,c01,c10,c01,c11,c10)
+    }
+  }
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(v,3));g.setIndex(t);g.computeVertexNormals()
+  return g
+}
 export const breeze={value:0}
 function pennants(w){
   w.group('毕业季 · 彩旗')
@@ -192,7 +239,7 @@ function garden(w){
       for(let j=0;j<9;j++){
         const p=2.4*j+.053,r=.252*Math.sqrt(j)
         const X=x+cos(p)*r,Z=z+sin(p)*r,d=.12+.117*sample()
-        if(free(X,Z))w.add(pad,X,.095+.008*sample(),Z,d,d,d,greens[(i+j)%5],j*1.287)
+        if(free(X,Z))w.add(pad,X,.082+.005*sample(),Z,d,d,d,greens[(i+j)%5],j*1.287)
       }
     }
   }
@@ -266,21 +313,52 @@ function garden(w){
       w.add(rock,x,.568,z,.89,.595,.63,'#ad8168',.569,'granite')
     }
   }
-  w.box(0,.009,0,102,.062,113,'#aea69d',0,'stone')
-  w.box(0,.045,0,5.8,.026,73,'#95908a',0,'stone')
-  w.box(0,.043,0,68,.024,5.8,'#95908a',0,'stone')
+  holedRect(w,-51,51,-56.5,56.5,-.022,.062,14.50,'#aea69d','stone',56)
+  for(const s of [-1,1]){
+    w.box(0,.045,s*25.5,5.8,.026,22.0,'#95908a',0,'stone')
+    w.box(s*24.25,.043,0,19.5,.024,5.8,'#95908a',0,'stone')
+  }
   for(const side of [-1,1]){
-      flourish(side)
-    w.box(2.875*side,.059,0,.077,.004,73,'#534f49')
-    w.box(0,.057,2.875*side,66,.004,.077,'#534f49')
+    flourish(side)
+    for(const s of [-1,1]){
+      w.box(2.875*side,.059,s*25.5,.077,.004,22.0,'#534f49')
+      w.box(s*23.75,.057,2.875*side,18.5,.004,.077,'#534f49')
+    }
     for(let j=0;j<34;j++){
       w.box(0,.059,side*(15.5+.624*j),5.72,.003,.016,'#69645d')
       w.box(side*(15.5+.624*j),.056,0,.016,.003,5.68,'#69645d')
     }
   }
-    w.cyl(0,.052,0,15.32,15.32,.023,P,112)
-  w.cyl(0,.064,0,15.06,15.06,.017,'#8b8177',112,'stone')
-  w.cyl(0,.074,0,14.52,14.52,.011,'#354a40',112,'water')
+  annulus(w,14.48,15.32,.0405,.023,P,'plain',56)
+  annulus(w,14.48,15.06,.0555,.017,'#8b8177','stone',56)
+  // Deepened inner pond basin (bed -0.52m at rim sloping to -1.18m center; true depth 0.61-1.27m)
+  w.add(pondBowl(8.14,-.52,-1.18,4.2,8,72),0,0,0,1,1,1,'#343e36',0,'granite')
+  annulus(w,7.98,8.18,-.64,.72,'#454a41','granite',56)
+  annulus(w,7.97,8.08,-.08,.175,'#353b33','granite',56)
+  // Deterministic submerged river pebbles resting on the sloped inner pond floor (uses sample(), not w.rand())
+  const pebbleGeo=new T.IcosahedronGeometry(1,1)
+  for(let i=0;i<18;i++){
+    const a=i*2.39996+.35,r=4.8+2.7*sample()
+    const px=r*cos(a),pz=r*sin(a)
+    if(Math.abs(px)<2.15)continue
+    const u=Math.max(0,Math.min(1,(r-4.2)/(8.14-4.2)))
+    const bedY=-1.18+.66*u*u*(3-2*u)
+    const sx=.24+.28*sample(),sy=.11+.09*sample(),sz=.22+.24*sample()
+    w.add(pebbleGeo,px,bedY+sy*.32,pz,sx,sy,sz,['#464b42','#52544a','#3e433c'][i%3],sample()*pi,'granite')
+  }
+  // Submerged bridge abutment piers anchoring Zhuangyuan Bridge into inner & outer basins
+  for(const s of [-1,1]){
+    w.box(0,-.50,s*7.95,3.86,1.40,.55,'#454841',0,'granite')
+    w.box(0,-.29,s*11.20,3.82,.72,.75,'#464942',0,'granite')
+  }
+  // Deepened outer moat basin (bed -0.57m; true depth 0.65m) + vertical revetment walls
+  annulus(w,11.08,14.58,-.68,.11,'#333d36','granite',56)
+  annulus(w,14.48,14.66,-.68,.76,'#484d44','granite',56)
+  annulus(w,14.47,14.56,-.08,.165,'#363b33','granite',56)
+  annulus(w,11.08,11.56,-.68,.72,'#4b4e46','granite',56)
+  annulus(w,8.05,11.55,.015,.030,'#5a564e','granite',56)
+  // Single-sheet non-overlapping water surfaces
+  w.add(new T.RingGeometry(11.10,14.54,112,1),0,.0795,0,1,1,1,'#354a40',0,'water',turn)
   // Thin granite edging, a dark damp return and separated joints at the pool.
   for(const rad of [8.055,14.548])for(let j=0;j<144;j++){
     const a=2*pi*j/144
@@ -290,16 +368,17 @@ function garden(w){
       w.box(0,.115,rad,len-.008,.022,.094,'#b9b3a6',0,'granite')
     })
   }
-  w.cyl(0,.084,0,8.12,8.12,.015,'#31453c',96,'water')
-    lilies()
-    for(let i=0;i<125;i++){
+  w.add(new T.CircleGeometry(8.10,96),0,.0915,0,1,1,1,'#31453c',0,'water',turn)
+  lilies()
+  for(let i=0;i<125;i++){
     const a=w.rand()*pi*2,r=i<95?3+4.7*w.rand():11.76+2.04*w.rand()
     let x=r*cos(a),z=r*sin(a),s=.09+w.rand()*.155
     if(Math.abs(x)<1.95||Math.abs(z)<2.7&&r>10)continue
-      if(Math.abs(z)<3.32&&Math.abs(x)>3.48&&r<8)z=(z<0?-1:1)*(3.616+.697*sample())
-      if(r<8&&Math.hypot(x,z)>7.682)x*=.845
-      w.add(pad,x,.105,z,s,s,s,w.pick(['#497640','#70a04b','#67883c','#9faa4d']),a*6)
-    if(i%7===0)for(let j=0;j<6;j++)w.bush(x+.108*cos(j*1.05),.24,z+.108*sin(j*1.05),.102,.118,.093,w.pick(['#ff9e9b','#ffdddb','#ffffdd']))
+    if(Math.abs(z)<3.32&&Math.abs(x)>3.48&&r<8)z=(z<0?-1:1)*(3.616+.697*sample())
+    if(r<8&&Math.hypot(x,z)>7.682)x*=.845
+    const wy=r<8?.094:.082
+    w.add(pad,x,wy,z,s,s,s,w.pick(['#497640','#70a04b','#67883c','#9faa4d']),a*6)
+    if(i%7===0)for(let j=0;j<6;j++)w.bush(x+.108*cos(j*1.05),wy+.125,z+.108*sin(j*1.05),.102,.118,.093,w.pick(['#ff9e9b','#ffdddb','#ffffdd']))
   }
   for(let i=0;i<96;i++){
     const a=i*pi/48
@@ -311,15 +390,18 @@ function garden(w){
         w.box(0,h+.042,r-.47,2*(r-.47)*Math.tan(pi/96),.012,.062,'#f0e3d1')
       }
       w.box(0,.08,11.18,.73,.072,.73,'#c8bdb1',0,'stone')
-      if(Math.abs(cos(a))>.976||Math.abs(sin(a))>.976)w.box(0,.067,12.83,.975,.053,3.66,'#897e71',0,'stone')
-      if(Math.abs(sin(a))>.168)w.hit(0,.35,11.59,.84,.7,.44,0,false)
+      if(Math.abs(cos(a))>.976||Math.abs(sin(a))>.976){
+        w.box(0,.067,12.83,.975,.053,3.66,'#897e71',0,'stone')
+        w.box(0,-.29,12.83,.98,.66,3.66,'#4a4d45',0,'granite')
+      }
     })
   }
   for(let i=0;i<12;i++){
     let a=(i+.5)*pi/6,x=13.29*sin(a),z=13.29*cos(a)
+    w.cyl(x,-.29,z,.51,.56,.74,'#434840',28,'granite')
     w.cyl(x,.108,z,.485,.505,.068,'#343d36',36,'granite')
     w.cyl(x,.146,z,.369,.48,.048,'#70675b',36,'granite')
-    w.add(orb,x,.934,z,.84,.84,.84,w.pick(['#dcc6ac','#d5c2ae','#dfcab1']),a,'sanded',null,{x:0,y:0,w:2,h:1})
+    w.add(orb,x,.934,z,.84,.84,.84,w.pick(['#dcc6ac','#d5c2ae','#dfcab1']),a,'sanded',null,{x:0,y:0,w:10,h:5})
     w.hit(x,.926,z,1.54,1.72,1.54,0,false)
   }
   for(let j=0;j<44;j++){
@@ -376,6 +458,7 @@ function garden(w){
     }
     for(let [tx,tz,s] of [[6,16.1,5.25],[13.43,16.1,5.25],[16.46,8.64,4.41]]){
       tx*=sx;tz*=sz
+      if(Math.abs(tx)<8&&Math.abs(tz)>12)w.box(tx,-.34,tz,s,.76,s,'#4c4c45',0,'granite')
       w.box(tx,.154,tz,s,.249,s,'#897f73',0,'stone')
       w.box(tx,.268,tz,s-.132,.078,s-.132,'#889247',0,'grass')
       plantBed(w,tx,.307,tz,s*.469,s*.469,250)
@@ -396,7 +479,8 @@ function garden(w){
       w.hit(tx,.335,tz,s-.07,.6,s-.07,0,false)
     }
     parterre(sx,sz)
-    tree(w,19.68*sx,sz*27.86,3.18,sx===sz)
+    // Remove Juqing Garden corner trees beside Jinde elevators & wing stairs (keep RNG stream stable)
+    for(let j=0;j<226;j++)w.rand()
     plantBed(w,sx*19.73,.045,sz*27.73,2.49,3.59,43,9)
     bench(w,sx*18.45,sz*23.02,-sx*pi/2)
     for(let k of [5.72,16.71]){
@@ -405,11 +489,12 @@ function garden(w){
     }
   }
   for(let s of [-1,1]){
-    for(let x of [10,15.4,21.1])palm(w,x*s,-40.69,9+w.rand()*2.1)
-    tree(w,21.9*s,-29.65,3.26)
+    // Shift Gewu entrance palms + planter beds outward (+2.70 m) to prevent balcony clipping
+    for(let x of [10,15.4,21.1])palm(w,x*s,-37.99,9+w.rand()*2.1)
+    for(let j=0;j<226;j++)w.rand()
     bench(w,s*9,-30.29,pi)
-    w.box(15*s,.152,-40.98,17,.18,1.98,'#84a64a',0,'grass')
-    bed(w,15*s,-40.48,16.8,.66,'#829f34',.56)
+    w.box(15*s,.152,-38.28,17,.18,1.98,'#84a64a',0,'grass')
+    bed(w,15*s,-37.78,16.8,.66,'#829f34',.56)
   }
   // Continuous transverse paving, unobstructed between the arcade and the stair landings.
   w.box(0,.043,-36.42,114,.038,9.94,'#c7bfb1',0,'stone')
@@ -423,8 +508,37 @@ function garden(w){
     for(let x of [3.14,30.67,36.32,52.03])w.box(sign*x,.064,-36.05,.091,.003,7.29,'#987364',0,'granite')
     w.box(sign*33.5,.057,-40.64,5.42,.011,3.06,'#bdb0a2',0,'granite')
   }
-  w.bush(5.85,.99,29.8,2.48,1.26,1.1,'#bd8560')
-  w.sign('聚 清 园',5.83,1.17,30.73,3.1,.99,'#153f37')
+  // Preserve exact w.rand() sample previously consumed by w.bush() for the marker stone
+  w.rand()
+  const juqingBoulder=new T.IcosahedronGeometry(1,3)
+  const jbPos=juqingBoulder.attributes.position
+  const smoothstep01=(e0,e1,v)=>{const t=Math.max(0,Math.min(1,(v-e0)/(e1-e0)));return t*t*(3-2*t)}
+  for(let i=0;i<jbPos.count;i++){
+    const px=jbPos.getX(i),py=jbPos.getY(i),pz=jbPos.getZ(i)
+    const ridge=.08*sin(px*2.6+.5)+.06*cos(pz*3.1-.3)
+    const micro=.035*sin(px*7.1+py*5.3)*cos(pz*6.4-px*2.9)
+    const footWiden=py<0?(1-py*.14):(1-py*.08)
+    const srx=2.42*footWiden*(1+.05*cos(py*2.7))
+    const sry=1.24*(1+ridge-.02*px)
+    const srz=1.04*footWiden
+    const wx=5.85+px*srx
+    let wy=.88+py*sry+micro*.7
+    let wz=29.80+pz*srz+micro
+    if(wy<.05)wy=.05
+    if(pz>.08){
+      const dx=Math.abs(wx-5.85)
+      const maskX=1-smoothstep01(1.55,2.18,dx)
+      const maskY=smoothstep01(.22,.58,wy)*(1-smoothstep01(1.66,2.02,wy))
+      const maskZ=smoothstep01(.08,.35,pz)
+      const faceW=maskX*maskY*maskZ
+      wz=wz+(30.720-wz)*faceW
+    }
+    if(wz>30.720)wz=30.720
+    jbPos.setXYZ(i,wx,wy,wz)
+  }
+  juqingBoulder.computeVertexNormals()
+  w.add(juqingBoulder,0,0,0,1,1,1,'#b88562',0,'granite')
+  w.sign('聚 清 园',5.85,1.12,30.736,2.95,.94,'#153f37')
   w.hit(5.85,.73,29.8,3.52,1.56,1.71)
   pennants(w)
 }
@@ -448,10 +562,10 @@ function square(w){
     // Golden leaf strokes above the name.
     for(let j=0;j<10;j++){
       const point=u=>[x+side*(u*.264),2.026+.362*u-.093*sin(pi*u),z-.373]
-      w.beam(...point(j/10),...point((j+1)/10),.039-j*.0017,gold,7,'light')
+      w.beam(...point(j/10),...point((j+1)/10),.039-j*.0017,gold,7,'brushed')
     }
   }
-  w.tilt(x+.021,2.331,z-.365,.072,.29,.044,gold,0,.47,'light')
+  w.tilt(x+.021,2.331,z-.365,.072,.29,.044,gold,0,.47,'brushed')
   w.box(x,.22,z-.637,6.94,.35,.626,'#8d4c35',0,'granite')
   w.box(x,.398,z-.637,7,.071,.658,'#a46347',0,'granite')
   w.hit(x,.353,z-.668,6.99,.68,.659)
@@ -467,7 +581,7 @@ function square(w){
   }
   w.hit(px,.213,pz,4.88,.39,3.37)
   w.box(px,.105,pz,4.71,.107,3.18,'#262421')
-  w.box(px,.138,pz,4.793,.091,3.256,cream,0,'light')
+  w.box(px,.138,pz,4.793,.091,3.256,cream,0,'granite')
   w.box(px,.276,pz,4.902,.214,3.398,'#4d3531',0,'granite')
   w.box(px,.388,pz,4.93,.057,3.415,'#77524b',0,'granite')
   w.box(px,.424,pz,4.76,.027,3.282,'#392f2e',0,'granite')
@@ -550,7 +664,7 @@ function gate(w){
 }
 export function grounds(w){
   w.group('场地')
-  w.box(0,-.23,-35,441,.4,423,'#83a653',0,'grass')
+  holedRect(w,-220.5,220.5,-246.5,176.5,-.43,.40,14.48,'#83a653','grass',48)
   for(let [x,z,a,d] of [[0,-34,124,8],[0,87,190,8],[-56,25,10,132],[56,25,10,132],[-85,14,55,8],[111,13,114,8],[81,-20,51,9],[78,53,42,8],[0,-61,110,5],[-87,-41,58,84],[-95,56,67,49],[-90,16,46,31],[123,-77,99,52],[142,57,115,47],[135,-5,117,90],[121,-166,67,122]]){
     w.box(x,-.026+(w.rand()*.008),z,a,.076,d,'#c5bdac',0,'stone')
   }
@@ -569,7 +683,9 @@ export function grounds(w){
     for(let j=0;j<3;j++)palm(w,s*52,11+j*9,7.5)
   }
   for(let z of [-22.9,8.22,40.23])for(let i=0;i<8;i++)tree(w,104+10*i,z,3.3,i%3===0,false)
-  for(let j=-5;j<=5;j++)if(j!==0)tree(w,Math.abs(j)===3?9.17*j:10*j,j<0&&j>-5?-62.54:-63.6,2.98,false,false)
+  // Removed non-existent trees along the East/West Lecture Hall line beside the running track;
+  // advance layout RNG (10 trees * 26 draws each) to keep downstream placement deterministic.
+  for(let j=0;j<260;j++)w.rand()
   for(let t of [-58,-44,-7,1,21,36,68])tree(w,80,t,4.23,t===-44)
   for(let i=0;i<8;i++)tree(w,-125,25-9*i,4.8,false,false)
   for(let i=0;i<7;i++)tree(w,-89+i*13,118,3.2,false,false)
@@ -582,7 +698,7 @@ export function grounds(w){
   gate(w);garden(w)
   w.group('天际线')
   // Distant neighbourhood, visible only in the game.
-  w.box(0,-.86,0,2100,.65,2100,'#91a77e')
+  holedRect(w,-1050,1050,-1050,1050,-1.185,.65,14.50,'#91a77e','plain',32)
   const street=(x,z,ang,len,width,median=true)=>w.at(x,z,ang,()=>{
     w.box(0,-.214,0,len,.21,width+7,'#c1bba8')
     w.box(0,-.036,0,len,.04,width,'#70777a')
@@ -613,8 +729,8 @@ export function grounds(w){
     w.at(r*sin(a),r*cos(a)-27,a,()=>{
       w.box(0,h*.5,0,width,h,22,w.pick(['#b6b6b7','#c3b5a8','#b4c2ce','#bdbfc2']))
       w.box(0,h+1,0,width*.77,3,15,'#92a7ae')
-      for(let k=3;k<h;k+=4.35)w.box(0,k,-11.1,width*.96,2.31,.2,'#65839b')
-      for(let j=-1;j<=1;j++)w.box(j*width*.34,h*.5,-11.38,width*.067,h,.76,'#e6d7c6')
+      for(let k=3;k<h;k+=4.35)w.box(0,k,-11.18,width*.96,2.31,.28,'#65839b')
+      for(let j=-1;j<=1;j++)w.box(j*width*.34,h*.5,-11.42,width*.067,h,.68,'#e6d7c6')
     })
   }
 }

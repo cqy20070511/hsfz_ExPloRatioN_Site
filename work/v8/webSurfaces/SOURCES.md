@@ -11,6 +11,11 @@
 | [Concrete Floor 02](https://polyhaven.com/a/concrete_floor_02) | 大尺度磨损、雨水分布与石材颗粒 |
 | [Clean Asphalt](https://polyhaven.com/a/clean_asphalt) | 跑道颗粒的底纹，颜色沿用红绿跑道 |
 | [Grass Ground](https://polyhaven.com/a/grass_ground) | 草地及运动场 |
+| [Japanese Camphor Bark](https://polyhaven.com/a/japanese_camphor_bark) | 乔木与木棉树干实拍树皮 (`bark.webp` / `barkNR.webp`) |
+| [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark) | 大王椰/棕榈树干实拍树皮 (`palmBark.webp` / `palmBarkNR.webp`) |
+| [Island Tree 01](https://polyhaven.com/a/island_tree_01) | 聚清园及校园古榕树三维扫描原型 |
+| [Island Tree 02](https://polyhaven.com/a/island_tree_02) | 庭院多主干阔叶乔木与紫荆变体原型 |
+| [Tree Small 02](https://polyhaven.com/a/tree_small_02) | 行道香樟/阴香与紫荆变体原型 |
 
 ## 东南小办公室
 
