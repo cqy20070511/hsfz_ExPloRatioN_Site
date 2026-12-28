@@ -14,9 +14,32 @@ enum ResultState {
 	DEFEAT,
 }
 
-const DEFAULT_GRID_W: int = 24
-const DEFAULT_GRID_H: int = 24
-const DEFAULT_AI_COUNT: int = 5
+enum Difficulty {
+	EASY = 0,
+	NORMAL = 1,
+	HARD = 2,
+	MASTER = 3,
+}
+
+const DIFFICULTY_NAMES: Array[String] = ["简单", "普通", "困难", "大师"]
+const DIFF_TEMP: Array[float] = [0.65, 0.45, 0.25, 0.10]
+const DIFF_TOP_P: Array[float] = [0.85, 0.70, 0.50, 0.30]
+const DIFF_ACT_PROB: Array[float] = [0.55, 0.80, 1.00, 1.00]
+const DIFF_AGE_SCALE: Array[float] = [3.0, 1.5, 1.0, 1.0]
+
+const MEM_EXPLORED: int = 1
+const MEM_KNOWN_MTN: int = 2
+const MEM_KNOWN_CITY: int = 4
+const MEM_KNOWN_EGEN: int = 8
+const MEM_KNOWN_EOWNER_ALIVE: int = 16
+
+const GRID_W: int = 32
+const GRID_H: int = 32
+const TILE_COUNT: int = GRID_W * GRID_H
+const FACTION_COUNT: int = 8
+const OBS_CHANNELS: int = 32
+const N_MOVE_LOGITS: int = 8 * TILE_COUNT
+const N_ACTIONS: int = N_MOVE_LOGITS + 1
 const MAX_QUEUE_LEN: int = 64
 const DIRS: Array[Vector2i] = [
 	Vector2i(0, -1),
@@ -47,16 +70,16 @@ const FACTION_NAMES: Array[String] = [
 	"人机 · 黄",
 ]
 
-var grid_w: int = DEFAULT_GRID_W
-var grid_h: int = DEFAULT_GRID_H
-var tile_count: int = DEFAULT_GRID_W * DEFAULT_GRID_H
+var grid_w: int = GRID_W
+var grid_h: int = GRID_H
+var tile_count: int = TILE_COUNT
 
 var tile_type := PackedByteArray()
 var owner := PackedInt32Array()
 var army := PackedInt32Array()
 var player_visible := PackedByteArray()
 
-var faction_count: int = 1 + DEFAULT_AI_COUNT
+var faction_count: int = FACTION_COUNT
 var alive: Array[bool] = []
 var general_idx := PackedInt32Array()
 var queues: Array = [] # Array of Array[Dictionary] ({"from": int, "to": int, "half": bool})
@@ -64,6 +87,16 @@ var faction_army := PackedInt32Array()
 var faction_land := PackedInt32Array()
 var last_from_idx := PackedInt32Array()
 var last_to_idx := PackedInt32Array()
+
+# Persistent fair Fog-of-War memory (FACTION_COUNT * TILE_COUNT) & short-term army deltas
+var mem_flags := PackedByteArray()
+var mem_eowner := PackedInt32Array()
+var mem_earmy := PackedByteArray()
+var mem_age := PackedByteArray()
+var prev_army_1 := PackedInt32Array()
+var prev_army_2 := PackedInt32Array()
+var prev_army_3 := PackedInt32Array()
+var difficulty: int = Difficulty.NORMAL
 
 var half_turn: int = 0
 var result_state: int = ResultState.PLAYING
@@ -74,12 +107,11 @@ var winner_id: int = -1
 var _rng := RandomNumberGenerator.new()
 
 
-func new_game(w: int = DEFAULT_GRID_W, h: int = DEFAULT_GRID_H, ai_count: int = DEFAULT_AI_COUNT, seed_val: int = -1) -> void:
-	grid_w = maxi(10, w)
-	grid_h = maxi(10, h)
-	tile_count = grid_w * grid_h
-	var clamped_ai := clampi(ai_count, 1, FACTION_COLORS.size() - 1)
-	faction_count = 1 + clamped_ai
+func new_game(seed_val: int = -1) -> void:
+	grid_w = GRID_W
+	grid_h = GRID_H
+	tile_count = TILE_COUNT
+	faction_count = FACTION_COUNT
 
 	if seed_val < 0:
 		_rng.randomize()
@@ -109,8 +141,8 @@ func new_game(w: int = DEFAULT_GRID_W, h: int = DEFAULT_GRID_H, ai_count: int = 
 		last_from_idx[p] = -1
 		last_to_idx[p] = -1
 
-	var target_mountains := int(roundf(float(tile_count) * 0.18))
-	var target_cities := maxi(8, int(float(tile_count) * 0.025))
+	var target_mountains := int(roundf(float(tile_count) * 0.12))
+	var target_cities := maxi(12, int(float(tile_count) * 0.018))
 	var generated := false
 
 	for attempt in 40:
@@ -121,13 +153,13 @@ func new_game(w: int = DEFAULT_GRID_W, h: int = DEFAULT_GRID_H, ai_count: int = 
 		army.resize(tile_count)
 		army.fill(0)
 
-		# 1. Organic mountains (~70% random seeds, ~30% ridge extensions)
+		# 1. Organic mountains (~32% random seeds, ~68% ridge extensions)
 		var mountain_list: Array[int] = []
 		var m_tries := 0
 		while mountain_list.size() < target_mountains and m_tries < target_mountains * 8:
 			m_tries += 1
 			var cand := -1
-			if not mountain_list.is_empty() and _rng.randf() < 0.30:
+			if not mountain_list.is_empty() and _rng.randf() < 0.68:
 				var base_idx: int = mountain_list[_rng.randi_range(0, mountain_list.size() - 1)]
 				var bx := base_idx % grid_w
 				var by := int(base_idx / grid_w)
@@ -143,7 +175,7 @@ func new_game(w: int = DEFAULT_GRID_W, h: int = DEFAULT_GRID_H, ai_count: int = 
 				mountain_list.append(cand)
 
 		# 2. Generals with pairwise Manhattan spacing
-		var min_dist := 8 if attempt <= 15 else 6
+		var min_dist := 11 if attempt <= 15 else 8
 		var gens_ok := true
 		for p in faction_count:
 			var placed := false
@@ -223,7 +255,7 @@ func new_game(w: int = DEFAULT_GRID_W, h: int = DEFAULT_GRID_H, ai_count: int = 
 		for i in tile_count:
 			if tile_type[i] != TileType.MOUNTAIN:
 				passable_total += 1
-		if passable_total <= 0 or float(bfs.size()) / float(passable_total) < 0.88:
+		if passable_total <= 0 or float(bfs.size()) / float(passable_total) < 0.95:
 			continue
 
 		# Convert unreachable pocket tiles into mountains so no isolated islands exist
@@ -237,19 +269,20 @@ func new_game(w: int = DEFAULT_GRID_W, h: int = DEFAULT_GRID_H, ai_count: int = 
 		break
 
 	if not generated:
-		# Guaranteed fallback: open grid with spaced generals and neutral cities
+		# Guaranteed fallback: open 32x32 grid with 8 spaced generals and neutral cities
 		tile_type.resize(tile_count)
 		tile_type.fill(TileType.EMPTY)
 		owner.resize(tile_count)
 		owner.fill(-1)
 		army.resize(tile_count)
 		army.fill(0)
+		var fb_gens: Array[int] = [
+			3 * GRID_W + 3, 3 * GRID_W + 15, 3 * GRID_W + 28,
+			15 * GRID_W + 3, 15 * GRID_W + 28,
+			28 * GRID_W + 3, 28 * GRID_W + 15, 28 * GRID_W + 28,
+		]
 		for p in faction_count:
-			var gx := 3 + (p % 3) * maxi(4, int((grid_w - 6) / 2))
-			var gy := 4 + int(p / 3) * maxi(5, grid_h - 9)
-			gx = clampi(gx, 1, grid_w - 2)
-			gy = clampi(gy, 1, grid_h - 2)
-			var idx := gy * grid_w + gx
+			var idx: int = fb_gens[p]
 			general_idx[p] = idx
 			tile_type[idx] = TileType.GENERAL
 			owner[idx] = p
@@ -262,6 +295,24 @@ func new_game(w: int = DEFAULT_GRID_W, h: int = DEFAULT_GRID_H, ai_count: int = 
 				army[idx] = _rng.randi_range(40, 50)
 
 	_recompute_stats()
+	prev_army_1.resize(tile_count)
+	prev_army_2.resize(tile_count)
+	prev_army_3.resize(tile_count)
+	for i in tile_count:
+		var a16 := clampi(army[i], 0, 32000)
+		prev_army_1[i] = a16
+		prev_army_2[i] = a16
+		prev_army_3[i] = a16
+	var mem_sz := faction_count * tile_count
+	mem_flags.resize(mem_sz)
+	mem_flags.fill(0)
+	mem_eowner.resize(mem_sz)
+	mem_eowner.fill(-1)
+	mem_earmy.resize(mem_sz)
+	mem_earmy.fill(0)
+	mem_age.resize(mem_sz)
+	mem_age.fill(255)
+	_update_memory_all(false)
 	player_visible = compute_visibility(0)
 
 
@@ -343,6 +394,12 @@ func step_tick(infer: GeneralsInference = null) -> void:
 	if spectate_finished:
 		return
 
+	# Shift short-term army history before economy & moves
+	for i in tile_count:
+		prev_army_3[i] = prev_army_2[i]
+		prev_army_2[i] = prev_army_1[i]
+		prev_army_1[i] = clampi(army[i], 0, 32000)
+
 	half_turn += 1
 
 	# Economy growth: cities & generals every 2 half-turns (1s); all owned tiles every 50 half-turns (25s)
@@ -357,8 +414,12 @@ func step_tick(infer: GeneralsInference = null) -> void:
 				if city_tick and (tt == TileType.GENERAL or tt == TileType.CITY):
 					army[i] += 1
 
-	# AI planning (fair Fog of War): batched Vulkan FP16 NN inference with silent heuristic fallback
-	var nn_ready := infer != null and infer.loaded and grid_w == 24 and grid_h == 24
+	# AI planning (fair Fog of War + persistent memory): batched Vulkan FP16 NN inference
+	var diff_idx := clampi(difficulty, 0, DIFFICULTY_NAMES.size() - 1)
+	var act_prob: float = DIFF_ACT_PROB[diff_idx]
+	var temp_v: float = DIFF_TEMP[diff_idx]
+	var top_p_v: float = DIFF_TOP_P[diff_idx]
+	var nn_ready := infer != null and infer.loaded
 	if nn_ready:
 		var ai_ids: Array[int] = []
 		var masks: Array = []
@@ -366,29 +427,30 @@ func step_tick(infer: GeneralsInference = null) -> void:
 			if alive[p]:
 				var q: Array[Dictionary] = queues[p]
 				if q.is_empty():
-					ai_ids.append(p)
+					if act_prob >= 0.999 or _rng.randf() <= act_prob:
+						ai_ids.append(p)
 		if not ai_ids.is_empty():
 			var b := ai_ids.size()
 			var obs_batch := PackedFloat32Array()
-			obs_batch.resize(b * 16 * 576)
+			obs_batch.resize(b * OBS_CHANNELS * TILE_COUNT)
 			obs_batch.fill(0.0)
 			for bi in range(b):
 				var pid := ai_ids[bi]
 				var enc := encode_obs_and_mask(pid)
 				var obs_p: PackedFloat32Array = enc["obs"]
-				var off := bi * 16 * 576
-				for i in range(16 * 576):
+				var off := bi * OBS_CHANNELS * TILE_COUNT
+				for i in range(OBS_CHANNELS * TILE_COUNT):
 					obs_batch[off + i] = obs_p[i]
 				masks.append(enc["mask"])
 			var logits_batch := infer.evaluate_batch(obs_batch, b)
-			if logits_batch.size() == b * 4609:
+			if logits_batch.size() == b * N_ACTIONS:
 				for bi in range(b):
 					var pid := ai_ids[bi]
 					var mask_p: PackedByteArray = masks[bi]
-					var act := _sample_masked_action(logits_batch, bi * 4609, mask_p, 0.25)
-					if act >= 0 and act < 4608:
-						var ch := int(act / 576)
-						var src := act % 576
+					var act := _sample_masked_top_p(logits_batch, bi * N_ACTIONS, mask_p, temp_v, top_p_v)
+					if act >= 0 and act < N_MOVE_LOGITS:
+						var ch := int(act / TILE_COUNT)
+						var src := act % TILE_COUNT
 						var d := ch >> 1
 						var half := (ch & 1) == 1
 						var dst := neighbor_in_dir(src, DIRS[d])
@@ -402,7 +464,8 @@ func step_tick(infer: GeneralsInference = null) -> void:
 			if alive[p]:
 				var q: Array[Dictionary] = queues[p]
 				if q.is_empty():
-					_decide_ai_move(p)
+					if act_prob >= 0.999 or _rng.randf() <= act_prob:
+						_decide_ai_move(p)
 
 	# Randomized faction execution order for fairness
 	var order: Array[int] = []
@@ -451,6 +514,7 @@ func step_tick(infer: GeneralsInference = null) -> void:
 			break
 
 	_recompute_stats()
+	_update_memory_all(true)
 	player_visible = compute_visibility(0)
 
 	var alive_count := 0
@@ -472,30 +536,78 @@ func step_tick(infer: GeneralsInference = null) -> void:
 		result_state = ResultState.DEFEAT
 
 
+func _update_memory_all(increment_age: bool) -> void:
+	var inv6_div := (1.0 / 6.0) / 1.5
+	for p in range(faction_count):
+		var vis := compute_visibility(p)
+		var base := p * TILE_COUNT
+		for i in range(TILE_COUNT):
+			var idx := base + i
+			var age_v := int(mem_age[idx])
+			if increment_age and age_v < 255:
+				age_v += 1
+				mem_age[idx] = age_v
+			if vis[i] == 0:
+				continue
+			var ow := owner[i]
+			var tt := tile_type[i]
+			var is_enemy := ow >= 0 and ow != p
+			var is_ncity := ow < 0 and tt == TileType.CITY
+			var bits := MEM_EXPLORED
+			if tt == TileType.MOUNTAIN:
+				bits |= MEM_KNOWN_MTN
+			if tt == TileType.CITY:
+				bits |= MEM_KNOWN_CITY
+			if is_enemy and tt == TileType.GENERAL:
+				bits |= MEM_KNOWN_EGEN
+			if is_enemy:
+				bits |= MEM_KNOWN_EOWNER_ALIVE
+				mem_eowner[idx] = ow
+			else:
+				mem_eowner[idx] = -1
+			mem_flags[idx] = bits
+			if is_enemy or is_ncity:
+				var lar_q := clampf(log(1.0 + float(maxi(0, army[i]))) * inv6_div, 0.0, 1.0)
+				mem_earmy[idx] = clampi(int(lar_q * 255.0 + 0.5), 0, 255)
+			else:
+				mem_earmy[idx] = 0
+			mem_age[idx] = 0
+
+
 func encode_obs_and_mask(faction_id: int) -> Dictionary:
 	var vis := compute_visibility(faction_id)
 	var obs := PackedFloat32Array()
-	obs.resize(16 * 576)
+	obs.resize(OBS_CHANNELS * TILE_COUNT)
 	obs.fill(0.0)
 	var mask := PackedByteArray()
-	mask.resize(4609)
+	mask.resize(N_ACTIONS)
 	mask.fill(0)
-	mask[4608] = 1
+	mask[N_MOVE_LOGITS] = 1
 
+	var diff_idx := clampi(difficulty, 0, DIFFICULTY_NAMES.size() - 1)
+	var age_scale: float = DIFF_AGE_SCALE[diff_idx]
 	var p_alive := faction_id >= 0 and faction_id < faction_count and alive[faction_id]
-	var alive_cnt := 0
-	var alive_army_sum := 0.0
+	var opp_alive_cnt := 0
+	var max_opp_army := 0.0
 	for p in range(faction_count):
-		if alive[p]:
-			alive_cnt += 1
-			alive_army_sum += float(maxi(0, faction_army[p]))
-	var mean_army := alive_army_sum / maxf(1.0, float(alive_cnt))
+		if p != faction_id and alive[p]:
+			opp_alive_cnt += 1
+			max_opp_army = maxf(max_opp_army, float(maxi(0, faction_army[p])))
 	var my_army := float(maxi(0, faction_army[faction_id])) if p_alive else 0.0
-	var turn_prog := float(half_turn % 50) * (1.0 / 50.0)
-	var rel_army := clampf((log(1.0 + my_army) - log(1.0 + mean_army)) * 0.5, -2.0, 2.0)
+	var my_land := float(maxi(0, faction_land[faction_id])) if p_alive else 0.0
+	var log_my_army := log(1.0 + my_army)
+	var log_my_land := log(1.0 + my_land)
+
+	var turn_prog_50 := float(half_turn % 50) * (1.0 / 50.0)
+	var turn_city := float(half_turn % 2)
+	var opp_alive_frac := float(opp_alive_cnt) * (1.0 / 7.0)
+	var my_rel_leader := clampf((log_my_army - log(1.0 + max_opp_army)) * 0.5, -2.0, 2.0) * 0.5
 
 	var inv6 := 1.0 / 6.0
-	for i in range(576):
+	var base := faction_id * TILE_COUNT
+	var inv_hw := 1.0 / float(GRID_H - 1)
+
+	for i in range(TILE_COUNT):
 		var ow := owner[i]
 		var tt := tile_type[i]
 		var is_vis := vis[i] != 0
@@ -505,78 +617,139 @@ func encode_obs_and_mask(faction_id: int) -> Dictionary:
 		var is_gen := tt == TileType.GENERAL
 		var is_neutral := ow < 0
 		var is_enemy := ow >= 0 and ow != faction_id
-		var log_ar := log(1.0 + float(maxi(0, army[i]))) * inv6
+		var ar_f := float(maxi(0, army[i]))
+		var log_ar := log(1.0 + ar_f) * inv6
 
+		# 0..11: current visible state
 		if is_own:
 			obs[i] = 1.0
-			obs[576 + i] = log_ar
+			obs[TILE_COUNT + i] = log_ar
 			if is_gen:
-				obs[8 * 576 + i] = 1.0
+				obs[8 * TILE_COUNT + i] = 1.0
 			if is_city:
-				obs[10 * 576 + i] = 1.0
-		if is_vis and is_enemy:
-			obs[2 * 576 + i] = 1.0
-			obs[3 * 576 + i] = log_ar
+				obs[10 * TILE_COUNT + i] = 1.0
+		var vis_enemy := is_vis and is_enemy
+		if vis_enemy:
+			obs[2 * TILE_COUNT + i] = 1.0
+			obs[3 * TILE_COUNT + i] = log_ar
 			if is_gen:
-				obs[9 * 576 + i] = 1.0
+				obs[9 * TILE_COUNT + i] = 1.0
 			if is_city:
-				obs[11 * 576 + i] = 1.0
+				obs[11 * TILE_COUNT + i] = 1.0
 		if is_vis and is_neutral and is_city:
-			obs[4 * 576 + i] = 1.0
-			obs[5 * 576 + i] = log_ar
+			obs[4 * TILE_COUNT + i] = 1.0
+			obs[5 * TILE_COUNT + i] = log_ar
 		if is_mtn or ((not is_vis) and is_neutral and is_city):
-			obs[6 * 576 + i] = 1.0
+			obs[6 * TILE_COUNT + i] = 1.0
 		if not is_vis:
-			obs[7 * 576 + i] = 1.0
+			obs[7 * TILE_COUNT + i] = 1.0
 
-		obs[14 * 576 + i] = turn_prog
-		obs[15 * 576 + i] = rel_army
+		# 12..18: persistent fair memory
+		var midx := base + i
+		var mf := int(mem_flags[midx])
+		var mo := int(mem_eowner[midx])
+		var ma := float(mem_earmy[midx]) * (1.5 / 255.0)
+		var eff_age := minf(255.0, float(mem_age[midx]) * age_scale)
+		if (mf & MEM_EXPLORED) != 0:
+			obs[12 * TILE_COUNT + i] = 1.0
+		if (mf & MEM_KNOWN_MTN) != 0:
+			obs[13 * TILE_COUNT + i] = 1.0
+		if (mf & MEM_KNOWN_CITY) != 0:
+			obs[14 * TILE_COUNT + i] = 1.0
+		if (mf & MEM_KNOWN_EGEN) != 0:
+			obs[15 * TILE_COUNT + i] = 1.0
+		if not is_vis:
+			obs[16 * TILE_COUNT + i] = ma
+		obs[17 * TILE_COUNT + i] = exp(-eff_age * (1.0 / 30.0))
+		var mem_rem_enemy := (not is_vis) and (mo >= 0) and ((mf & MEM_KNOWN_EOWNER_ALIVE) != 0)
+		if mem_rem_enemy:
+			obs[18 * TILE_COUNT + i] = 1.0
+
+		# 19..21: permutation-invariant public enemy leaderboard features
+		if vis_enemy or mem_rem_enemy:
+			var eo := ow if vis_enemy else mo
+			if eo >= 0 and eo < faction_count:
+				var eo_ar := float(maxi(0, faction_army[eo]))
+				var eo_ld := float(maxi(0, faction_land[eo]))
+				obs[19 * TILE_COUNT + i] = clampf((log(1.0 + eo_ar) - log_my_army) * 0.5, -2.0, 2.0) * 0.5
+				obs[20 * TILE_COUNT + i] = clampf((log(1.0 + eo_ld) - log_my_land) * 0.5, -2.0, 2.0) * 0.5
+				if max_opp_army > 0.0 and eo_ar >= max_opp_army - 0.5:
+					obs[21 * TILE_COUNT + i] = 1.0
+
+		# 24..25: short-term army deltas on visible tiles
+		if is_vis:
+			var log_a := log(1.0 + ar_f)
+			var p1_f := float(maxi(0, prev_army_1[i]))
+			var p3_f := float(maxi(0, prev_army_3[i]))
+			obs[24 * TILE_COUNT + i] = clampf((log_a - log(1.0 + p1_f)) * 0.5, -1.0, 1.0)
+			obs[25 * TILE_COUNT + i] = clampf((log_a - log(1.0 + p3_f)) * 0.5, -1.0, 1.0)
+
+		# 26..31: global cycles & coordinate planes
+		obs[26 * TILE_COUNT + i] = turn_prog_50
+		obs[27 * TILE_COUNT + i] = turn_city
+		obs[28 * TILE_COUNT + i] = opp_alive_frac
+		obs[29 * TILE_COUNT + i] = my_rel_leader
+		var gx := i % GRID_W
+		var gy := int(i / GRID_W)
+		obs[30 * TILE_COUNT + i] = -1.0 + 2.0 * float(gy) * inv_hw
+		obs[31 * TILE_COUNT + i] = -1.0 + 2.0 * float(gx) * inv_hw
 
 		if is_own and army[i] > 1:
 			for d in range(4):
 				var nb := neighbor_in_dir(i, DIRS[d])
 				if nb >= 0 and tile_type[nb] != TileType.MOUNTAIN:
-					mask[(d * 2) * 576 + i] = 1
-					mask[(d * 2 + 1) * 576 + i] = 1
+					mask[(d * 2) * TILE_COUNT + i] = 1
+					mask[(d * 2 + 1) * TILE_COUNT + i] = 1
 
 	var lf := last_from_idx[faction_id]
-	if lf >= 0 and lf < 576:
-		obs[12 * 576 + lf] = 1.0
+	if lf >= 0 and lf < TILE_COUNT:
+		obs[22 * TILE_COUNT + lf] = 1.0
 	var lt := last_to_idx[faction_id]
-	if lt >= 0 and lt < 576:
-		obs[13 * 576 + lt] = 1.0
+	if lt >= 0 and lt < TILE_COUNT:
+		obs[23 * TILE_COUNT + lt] = 1.0
 
 	return {"obs": obs, "mask": mask}
 
 
-func _sample_masked_action(logits: PackedFloat32Array, off: int, mask: PackedByteArray, temperature: float) -> int:
+func _sample_masked_top_p(logits: PackedFloat32Array, off: int, mask: PackedByteArray, temperature: float, top_p: float) -> int:
 	var inv_t := 1.0 / maxf(temperature, 1e-4)
 	var max_l := -1.0e20
-	for i in range(4609):
+	for i in range(N_ACTIONS):
 		if mask[i] != 0:
 			var v := logits[off + i] * inv_t
 			if v > max_l:
 				max_l = v
+	var items: Array = []
 	var sum_w := 0.0
-	for i in range(4609):
+	for i in range(N_ACTIONS):
 		if mask[i] != 0:
 			var v := logits[off + i] * inv_t - max_l
-			if v > -30.0:
-				sum_w += exp(v)
-	if sum_w <= 0.0:
-		return 4608
-	var target := _rng.randf() * sum_w
+			if v > -25.0:
+				var w := exp(v)
+				sum_w += w
+				items.append([w, i])
+	if items.is_empty() or sum_w <= 0.0:
+		return N_MOVE_LOGITS
+	items.sort_custom(func(a: Array, b: Array) -> bool:
+		return float(a[0]) > float(b[0])
+	)
+	var p_cutoff := clampf(top_p, 0.05, 1.0) * sum_w
+	var keep_sum := 0.0
+	var keep_cnt := 0
+	for item in items:
+		keep_sum += float(item[0])
+		keep_cnt += 1
+		if keep_sum >= p_cutoff:
+			break
+	var target := _rng.randf() * keep_sum
 	var acc := 0.0
-	var fallback := 4608
-	for i in range(4609):
-		if mask[i] != 0:
-			fallback = i
-			var v := logits[off + i] * inv_t - max_l
-			if v > -30.0:
-				acc += exp(v)
-				if acc >= target:
-					return i
-	return fallback
+	for k in range(keep_cnt):
+		var it: Array = items[k]
+		acc += float(it[0])
+		if acc >= target:
+			return int(it[1])
+	var last_it: Array = items[0]
+	return int(last_it[1])
 
 
 func compute_visibility(faction_id: int) -> PackedByteArray:
@@ -611,6 +784,20 @@ func _eliminate_faction(victim: int, killer: int, gen_tile: int) -> void:
 		if owner[i] == victim:
 			owner[i] = killer
 			army[i] = maxi(1, int(ceili(float(army[i]) * 0.5)))
+	# Mirror env_gpu.py elimination memory update for all factions
+	var clear_mask := ~(MEM_KNOWN_EGEN | MEM_KNOWN_EOWNER_ALIVE) & 0xFF
+	for p in range(faction_count):
+		var base := p * TILE_COUNT
+		var new_mo := -1 if p == killer else killer
+		for i in range(TILE_COUNT):
+			var midx := base + i
+			if mem_eowner[midx] == victim:
+				mem_flags[midx] = int(mem_flags[midx]) & clear_mask
+				mem_eowner[midx] = new_mo
+		var gmidx := base + gen_tile
+		var gmf := int(mem_flags[gmidx])
+		if (gmf & MEM_EXPLORED) != 0:
+			mem_flags[gmidx] = (gmf & (~MEM_KNOWN_EGEN & 0xFF)) | MEM_KNOWN_CITY
 
 
 func _recompute_stats() -> void:

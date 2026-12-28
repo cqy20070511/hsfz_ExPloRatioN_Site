@@ -1054,7 +1054,8 @@ static func build(bin_path: String = "res://assets/campus/campus_param.bin") -> 
 		mi.name = str(cell["name"])
 		mi.mesh = am
 		var bt: int = int(cell["bucket"])
-		if bt == 2:
+		mi.set_meta("cell_bucket", bt)
+		if bt == 2 or bt == 5 or bt == 6:
 			indoor_root.add_child(mi)
 		else:
 			shell_root.add_child(mi)

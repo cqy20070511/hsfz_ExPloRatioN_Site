@@ -36,6 +36,9 @@ var avatar: Dictionary = {
 	"active_lift_index": -1,
 }
 
+var mouse_sens_scale: float = 1.0
+var invert_y: bool = false
+var base_fov: float = DEFAULT_FOV
 var third_person_dist: float = 3.85
 var current_view: int = -1
 var place_name: String = "状元桥"
@@ -64,7 +67,6 @@ var _physics_test_requested: bool = false
 var _douzero_test_path: String = ""
 var _generals_test_path: String = ""
 var _default_gi_enabled: bool = true
-var _view_lens_active: bool = false
 var _ime_active_state: int = -1
 var _prompt_timer: float = 0.0
 var _key_grace_timers: Dictionary = {}
@@ -97,7 +99,7 @@ var _pacing_mode: int = 0
 func _ready() -> void:
 	if camera != null:
 		camera.keep_aspect = Camera3D.KEEP_HEIGHT
-		camera.fov = DEFAULT_FOV
+		camera.fov = base_fov
 		camera.near = 0.12
 		camera.far = 1600.0
 	if campus_world != null:
@@ -238,7 +240,15 @@ func get_dt_jitter_range_ms() -> Vector2:
 
 
 func cycle_frame_pacing() -> String:
-	_pacing_mode = (_pacing_mode + 1) % 5
+	return set_frame_pacing_mode((_pacing_mode + 1) % 5)
+
+
+func get_frame_pacing_mode() -> int:
+	return _pacing_mode
+
+
+func set_frame_pacing_mode(mode: int) -> String:
+	_pacing_mode = posmod(mode, 5)
 	var hz := DisplayServer.screen_get_refresh_rate()
 	if hz < 30.0:
 		hz = 60.0
@@ -261,6 +271,28 @@ func cycle_frame_pacing() -> String:
 			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_MAILBOX)
 			Engine.max_fps = 0
 	return get_frame_pacing_label()
+
+
+func set_base_fov(fov: float) -> void:
+	base_fov = clampf(fov, 50.0, 75.0)
+	if camera != null:
+		camera.fov = base_fov
+
+
+func set_first_person(fp: bool) -> void:
+	avatar["first_person"] = fp
+	_apply_camera_transform()
+
+
+func is_fullscreen_enabled() -> bool:
+	var mode := DisplayServer.window_get_mode()
+	return mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
+
+func set_fullscreen_enabled(on: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED)
 
 
 func get_frame_pacing_label() -> String:
@@ -347,12 +379,10 @@ func reset_to_bridge(notify: bool = false) -> void:
 	avatar["pitch"] = -0.012
 	global_position = avatar["pos"]
 	current_view = -1
-	_view_lens_active = false
 	place_name = "状元桥"
 	_mark_site_collected(0, false)
 	if camera != null:
 		camera.keep_aspect = Camera3D.KEEP_HEIGHT
-		camera.fov = DEFAULT_FOV
 		camera.near = 0.12
 		camera.far = 1600.0
 	if campus_ui != null and campus_ui.has_method("close_all_modals"):
@@ -379,11 +409,8 @@ func apply_viewpoint(idx: int) -> void:
 	avatar["pos"] = vp["pos"]
 	avatar["yaw"] = float(vp["yaw"])
 	avatar["pitch"] = -float(vp["pitch"])
-	var lens := maxf(float(vp["lens"]), 0.7)
 	if camera != null:
 		camera.keep_aspect = Camera3D.KEEP_HEIGHT
-		camera.fov = clampf(rad_to_deg(2.0 * atan(tan(deg_to_rad(32.0)) / lens)), MIN_FOV, 78.0)
-		_view_lens_active = camera.fov < DEFAULT_FOV - 0.5
 	var vp_name := str(vp["name"])
 	place_name = vp_name
 
@@ -433,9 +460,6 @@ func apply_site(index: int) -> void:
 	avatar["pos"] = Vector3(xz.x, campus_world.physics.sample_height(xz.x, xz.y, guess_y), xz.y)
 	avatar["yaw"] = float(s["yaw"])
 	avatar["pitch"] = 0.097 if index == 12 else (-0.22 if index == 14 else (-0.06 if fl > 0 else -0.012))
-	_view_lens_active = false
-	if camera != null:
-		camera.fov = DEFAULT_FOV
 	if campus_ui != null and campus_ui.has_method("close_all_modals"):
 		campus_ui.call("close_all_modals")
 	_mark_site_collected(index, false)
@@ -459,9 +483,6 @@ func apply_classroom(side: int, bay_index: int, floor_2_to_6: int) -> void:
 	avatar["pos"] = Vector3(entry.x, campus_world.physics.sample_height(entry.x, entry.y, guess_y), entry.y)
 	avatar["yaw"] = float(room["yaw"])
 	avatar["pitch"] = -0.065
-	_view_lens_active = false
-	if camera != null:
-		camera.fov = DEFAULT_FOV
 	if campus_ui != null and campus_ui.has_method("close_all_modals"):
 		campus_ui.call("close_all_modals")
 	campus_world.update_avatar_transform(avatar)
@@ -475,11 +496,7 @@ func apply_classroom(side: int, bay_index: int, floor_2_to_6: int) -> void:
 
 
 func toggle_first_person() -> void:
-	avatar["first_person"] = not bool(avatar["first_person"])
-	_view_lens_active = false
-	if camera != null:
-		camera.fov = DEFAULT_FOV
-	_apply_camera_transform()
+	set_first_person(not bool(avatar["first_person"]))
 
 
 func toggle_fly_mode() -> void:
@@ -490,9 +507,6 @@ func toggle_fly_mode() -> void:
 	avatar["fly_mode"] = not bool(avatar["fly_mode"])
 	avatar["active_lift_index"] = -1
 	_prompt_timer = 0.0
-	_view_lens_active = false
-	if camera != null:
-		camera.fov = DEFAULT_FOV
 	if not bool(avatar["fly_mode"]) and campus_world != null:
 		var p: Vector3 = avatar["pos"]
 		p.y = campus_world.physics.sample_height(p.x, p.z, p.y)
@@ -507,11 +521,7 @@ func toggle_fly_mode() -> void:
 
 
 func toggle_fullscreen() -> void:
-	var mode := DisplayServer.window_get_mode()
-	if mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-	else:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	set_fullscreen_enabled(not is_fullscreen_enabled())
 
 
 func face_lift_door() -> void:
@@ -519,8 +529,6 @@ func face_lift_door() -> void:
 	var p: Vector3 = avatar["pos"]
 	avatar["yaw"] = (PI * 0.5) if p.x > 0.0 else (-PI * 0.5)
 	avatar["pitch"] = -0.015
-	if camera != null:
-		camera.fov = DEFAULT_FOV
 	_apply_camera_transform()
 
 
@@ -698,7 +706,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					third_person_dist = clampf(third_person_dist - 0.35, 1.6, 7.5)
 					_apply_camera_transform()
 				elif camera != null:
-					_view_lens_active = false
 					camera.fov = clampf(camera.fov - FOV_WHEEL_STEP, MIN_FOV, MAX_FOV)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if not any_modal_open():
@@ -706,7 +713,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					third_person_dist = clampf(third_person_dist + 0.35, 1.6, 7.5)
 					_apply_camera_transform()
 				elif camera != null:
-					_view_lens_active = false
 					camera.fov = clampf(camera.fov + FOV_WHEEL_STEP, MIN_FOV, MAX_FOV)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var kev := event as InputEventKey
@@ -718,7 +724,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				campus_ui.call("close_all_modals")
 			elif mouse_captured:
 				set_mouse_captured(false)
-				show_toast("鼠标已释放 · 点击画面恢复视角控制")
+				show_toast("鼠标已释放 · 再按 ESC 打开设置")
+			elif campus_ui != null and campus_ui.has_method("open_modal"):
+				campus_ui.call("open_modal", "settings")
+			return
+		elif kc == KEY_COMMA:
+			if campus_ui != null and campus_ui.has_method("toggle_modal"):
+				set_mouse_captured(false)
+				campus_ui.call("toggle_modal", "settings")
 			return
 		elif kc == KEY_F3:
 			if campus_ui != null and campus_ui.has_method("toggle_debug"):
@@ -761,6 +774,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_G:
 				if weather != null:
 					var on := weather.toggle_voxel_gi()
+					if campus_ui != null and campus_ui.has_method("notify_voxel_gi_toggled"):
+						campus_ui.call("notify_voxel_gi_toggled", on)
 					show_toast("VoxelGI：%s" % ("开启" if on else "关闭"))
 			KEY_R:
 				if not any_modal_open():
@@ -922,8 +937,10 @@ func _update_movement(delta: float) -> void:
 	var turned := false
 	if _pending_mouse_delta != Vector2.ZERO:
 		if mouse_captured:
-			yaw += _pending_mouse_delta.x * MOUSE_SENS
-			pitch = clampf(pitch - _pending_mouse_delta.y * MOUSE_SENS, -1.48, 1.48)
+			var sens: float = MOUSE_SENS * mouse_sens_scale
+			var dy_sign: float = 1.0 if invert_y else -1.0
+			yaw += _pending_mouse_delta.x * sens
+			pitch = clampf(pitch + _pending_mouse_delta.y * sens * dy_sign, -1.48, 1.48)
 			turned = true
 		_pending_mouse_delta = Vector2.ZERO
 	if _is_move_key_held(KEY_LEFT, sprint):
@@ -992,10 +1009,6 @@ func _update_movement(delta: float) -> void:
 		avatar["move_speed"] = cur_spd
 		if cur_spd >= 0.05:
 			avatar["walk_phase"] = float(avatar["walk_phase"]) + delta * lerpf(8.5, 12.5, clampf((cur_spd - 4.2) / 4.0, 0.0, 1.0))
-			if _view_lens_active and bool(avatar["first_person"]) and camera != null and camera.fov < DEFAULT_FOV:
-				camera.fov = minf(DEFAULT_FOV, camera.fov + delta * 90.0)
-				if camera.fov >= DEFAULT_FOV - 0.01:
-					_view_lens_active = false
 
 	var target_y: float = (avatar["pos"] as Vector3).y
 	if is_fly or bool(avatar["seated"]) or bool(avatar.get("riding_lift", false)) or absf(target_y - _visual_y) > 0.85:
@@ -1525,13 +1538,17 @@ func _run_generals_test(ref_path: String) -> bool:
 	print("[GENERALS_TEST] backend=%s" % ("Vulkan FP16" if inf.using_gpu else "CPU"))
 	var cases: Array = (parsed as Dictionary)["cases"]
 	var b := cases.size()
+	var in_ch: int = GeneralsInference.IN_CH
+	var n_cells: int = GeneralsInference.N_CELLS
+	var n_move: int = GeneralsInference.N_MOVE_LOGITS
+	var n_act: int = GeneralsInference.N_ACTIONS
 	var obs_batch := PackedFloat32Array()
-	obs_batch.resize(b * 16 * 576)
+	obs_batch.resize(b * in_ch * n_cells)
 	for ci in range(b):
 		var c: Dictionary = cases[ci]
 		var obs_arr: Array = c["obs"]
-		var off := ci * 16 * 576
-		for i in range(16 * 576):
+		var off := ci * in_ch * n_cells
+		for i in range(in_ch * n_cells):
 			obs_batch[off + i] = float(obs_arr[i])
 
 	var _warm := inf.evaluate_batch(obs_batch, b)
@@ -1542,14 +1559,14 @@ func _run_generals_test(ref_path: String) -> bool:
 		var ref_logits: Array = c["logits"]
 		var mask_arr: Array = c["mask"]
 		var ref_am := int(c["argmax"])
-		var off := ci * 4609
+		var off := ci * n_act
 		var max_diff := 0.0
 		var dot := 0.0
 		var n_a := 0.0
 		var n_b := 0.0
-		var got_am := 4608
+		var got_am := n_move
 		var best_v := -1.0e9
-		for i in range(4609):
+		for i in range(n_act):
 			var gv := got_batch[off + i]
 			var rv := float(ref_logits[i])
 			max_diff = maxf(max_diff, absf(gv - rv))
@@ -1567,18 +1584,18 @@ func _run_generals_test(ref_path: String) -> bool:
 			"PASS" if pass_c else "FAIL", ci, max_diff, cos_sim, got_am, ref_am
 		])
 
-	# Benchmark batch=5 (5 AI opponents in one pass)
-	var obs5 := PackedFloat32Array()
-	obs5.resize(5 * 16 * 576)
-	for ci in range(5):
+	# Benchmark batch=7 (7 AI opponents in one pass)
+	var obs7 := PackedFloat32Array()
+	obs7.resize(7 * in_ch * n_cells)
+	for ci in range(7):
 		var src_c := ci % b
 		var c: Dictionary = cases[src_c]
 		var obs_arr: Array = c["obs"]
-		var off := ci * 16 * 576
-		for i in range(16 * 576):
-			obs5[off + i] = float(obs_arr[i])
-	var _w5 := inf.evaluate_batch(obs5, 5)
-	var _g5 := inf.evaluate_batch(obs5, 5)
-	print("[GENERALS_TEST] timing: batch=3 %.3f ms | batch=5 %.3f ms" % [b3_ms, inf.last_infer_ms])
+		var off := ci * in_ch * n_cells
+		for i in range(in_ch * n_cells):
+			obs7[off + i] = float(obs_arr[i])
+	var _w7 := inf.evaluate_batch(obs7, 7)
+	var _g7 := inf.evaluate_batch(obs7, 7)
+	print("[GENERALS_TEST] timing: batch=3 %.3f ms | batch=7 %.3f ms" % [b3_ms, inf.last_infer_ms])
 	inf.dispose()
 	return ok

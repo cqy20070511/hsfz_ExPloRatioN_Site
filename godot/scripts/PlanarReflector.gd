@@ -20,6 +20,7 @@ const MIRROR_FLOOR_Y: Array[Vector2] = [
 
 var _mirror_vp: SubViewport
 var _mirror_cam: Camera3D
+var _mirror_quality: int = 2 # 0=off, 1=medium(512x288 no MSAA), 2=high(1024x576 MSAA 2x)
 
 
 func _ready() -> void:
@@ -37,6 +38,22 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if campus_loader != null and campus_loader.mirror_material != null:
 		campus_loader.mirror_material.set_shader_parameter("u_reflect_tex", null)
+
+
+func set_mirror_quality(level: int) -> void:
+	_mirror_quality = clampi(level, 0, 2)
+	if _mirror_vp == null:
+		return
+	if _mirror_quality == 0:
+		_mirror_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if campus_loader != null and campus_loader.mirror_material != null:
+			campus_loader.mirror_material.set_shader_parameter("u_reflect_on", 0.0)
+	elif _mirror_quality == 1:
+		_mirror_vp.size = Vector2i(512, 288)
+		_mirror_vp.msaa_3d = Viewport.MSAA_DISABLED
+	else:
+		_mirror_vp.size = MIRROR_VP_SIZE
+		_mirror_vp.msaa_3d = Viewport.MSAA_2X
 
 
 func _create_reflect_vp(vp_name: String, res: Vector2i, msaa_mode: Viewport.MSAA, mask: int, refl_env: Environment) -> SubViewport:
@@ -86,6 +103,12 @@ func _clip_poly_against_frustum(quad: Array[Vector3], planes: Array[Plane]) -> A
 
 func _process(_delta: float) -> void:
 	if main_camera == null or campus_loader == null:
+		return
+	if _mirror_quality <= 0:
+		if _mirror_vp != null:
+			_mirror_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if campus_loader.mirror_material != null:
+			campus_loader.mirror_material.set_shader_parameter("u_reflect_on", 0.0)
 		return
 	var p: Vector3 = main_camera.global_position
 

@@ -11,6 +11,7 @@ Usage:
   python3 tools/buildGodotAssets.py [--force]
 """
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -91,9 +92,21 @@ LARGE_SHELL_MATS = {
     "plain", "paint", "brushed", "chalkboard",
     "标牌1", "标牌2", "标牌3", "标牌4", "标牌5",
 }
-OCCLUDER_MATS = {"plain", "tiles", "mosaic", "plaster", "stone", "granite", "terrazzo", "floor"}
-SHELL_CELL_M = 32.0
-INDOOR_CELL_M = 20.0
+OCCLUDER_MATS = {
+    "plain", "tiles", "mosaic", "plaster", "stone", "granite", "terrazzo", "floor",
+    "paint", "ceramic", "reeds", "jindeStone", "wood", "chalkboard",
+    "食堂 · 灰麻地砖", "宿舍 · 釉面地砖", "篮球场地胶", "舞台木纹",
+    "hsfzWall2", "hsfzWall3", "hsfzWall4", "hsfzWall5", "hsfzWall6",
+    "glass",
+}
+HALL_INDOOR_KEYS = ("体育馆", "礼堂", "食堂", "图书馆", "格物楼", "进德楼", "板报与课件")
+SHELL_CELL_M = 48.0
+DETAIL_CELL_M = 64.0
+OUTER_CELL_M = 128.0
+INDOOR_CELL_M = 24.0
+INDOOR_FLOOR_H = 4.05
+SHELL_DETAIL_MAX_AREA = 0.020
+NON_SHADOW_MAT_FLAGS = MAT_TRANSPARENT | MAT_UNLIT | MAT_LIGHT | MAT_ADDITIVE_BEAM
 
 
 def log(*args):
@@ -154,6 +167,7 @@ def convert_textures(manifest: dict, force: bool):
     """Copy diffuse textures and split packed *NR maps into standard normal + ORM PNGs."""
     TEX_OUT_DIR.mkdir(parents=True, exist_ok=True)
     tex_info = []
+    active_tex_files: set[str] = set()
     for idx, t in enumerate(manifest["textures"]):
         name = t["name"]
         if "heroface" in name.lower() or "heroface" in t["file"].lower():
@@ -173,6 +187,7 @@ def convert_textures(manifest: dict, force: bool):
             dst = TEX_OUT_DIR / f"t_{idx:03d}_{slug}{src.suffix.lower()}"
             if force or not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
                 shutil.copy2(src, dst)
+            active_tex_files.add(dst.name)
             tex_info.append({
                 "diffuse": f"textures/{dst.name}",
                 "normal": None,
@@ -220,6 +235,8 @@ def convert_textures(manifest: dict, force: bool):
                 orm[:, :, 2] = 0    # Metalness factor comes from material descriptor
                 Image.fromarray(orm, mode="RGB").save(dst_orm, optimize=False)
 
+            active_tex_files.add(dst_n.name)
+            active_tex_files.add(dst_orm.name)
             tex_info.append({
                 "diffuse": None,
                 "normal": f"textures/{dst_n.name}",
@@ -227,6 +244,20 @@ def convert_textures(manifest: dict, force: bool):
                 "repeat": repeat,
                 "name": name,
             })
+
+    removed_stale = 0
+    for existing in list(TEX_OUT_DIR.iterdir()):
+        if not existing.is_file():
+            continue
+        fname = existing.name
+        if not fname.startswith(("t_", "n_", "orm_")):
+            continue
+        base_name = fname[:-7] if fname.endswith(".import") else fname
+        if base_name not in active_tex_files:
+            existing.unlink()
+            removed_stale += 1
+    if removed_stale:
+        log(f"Removed {removed_stale} stale texture files from {TEX_OUT_DIR.relative_to(REPO_ROOT)}")
 
     log(f"Textures ready: {len(tex_info)} entries in {TEX_OUT_DIR.relative_to(REPO_ROOT)}")
     return tex_info
@@ -1020,67 +1051,61 @@ def export_parametric_campus(
     raw_inst_all = expander.inst_f32.view(np.uint8).reshape(-1, 208)
     disk_chunks = []
     unique_inst_cursor = 0
-    chunk_subrange_cache = {}  # chunk_idx -> list/tuple of subrange dicts
+    chunk_subrange_cache = {}  # (chunk_idx, mode) -> list of subrange dicts
+
+    def classify_node_mode(top_name: str, node_name: str, mat: dict) -> str:
+        if top_name == "场地":
+            return "ground"
+        if "锦鲤" in top_name or "锦鲤" in node_name:
+            return "koi"
+        if top_name in ("天际线", "校界"):
+            return "outer"
+        is_indoor = any(k in top_name for k in INDOOR_KEYS) or any(k in node_name for k in INDOOR_KEYS)
+        force_indoor = (
+            "自华园" in top_name
+            or "板报与课件" in top_name
+            or top_name == "东503 · 一体机屏幕"
+        )
+        if is_indoor and not force_indoor and mat["name"] not in ALWAYS_SHELL_MATS and mat["name"] in LARGE_SHELL_MATS:
+            return "split"
+        if is_indoor and (force_indoor or mat["name"] not in ALWAYS_SHELL_MATS):
+            return "indoor"
+        return "shell"
+
+    # Count chunk references to avoid unnecessary sub-splitting on shared multi-ref chunks
+    chunk_ref_counts = defaultdict(int)
+    for _ni, _n in static_nodes:
+        if _n["chunkType"] == 1:
+            chunk_ref_counts[int(_n["chunkIndex"])] += 1
 
     # Helper with explicit nonlocal cursor management
-    def build_chunk_subranges(chunk_idx: int, need_split: bool, scale_est: float = 1.0):
+    def get_chunk_subranges(chunk_idx: int, mode: str, mat: dict, scale_est: float = 1.0, ref_wmat: np.ndarray = None):
         nonlocal unique_inst_cursor
-        key = (chunk_idx, "split" if need_split else "all")
+        key = (chunk_idx, mode)
         if key in chunk_subrange_cache:
             return chunk_subrange_cache[key]
         ch = expander.chunks[chunk_idx]
         start = int(ch["instanceOffset"])
         cnt = int(ch["instanceCount"])
         if cnt == 0 or int(ch["totalVertices"]) == 0:
-            chunk_subrange_cache[key] = (None, None) if need_split else [None]
-            return chunk_subrange_cache[key]
+            chunk_subrange_cache[key] = []
+            return []
 
         pos_all, norm_all, uv_all, col_all, idx_all = expander.expand_chunk(chunk_idx)
-
-        if not need_split:
-            v_offs = expander.inst_u32[start : start + cnt, 47].copy()
-            i_offs = expander.inst_u32[start : start + cnt, 48].copy()
-            inst_start = unique_inst_cursor
-            disk_chunks.append(inst_to_disk160(raw_inst_all[start : start + cnt], v_offs, i_offs))
-            unique_inst_cursor += cnt
-            rec = {
-                "inst_start": inst_start,
-                "inst_count": cnt,
-                "v_count": int(ch["totalVertices"]),
-                "i_count": int(ch["totalIndices"]),
-                "pos": pos_all,
-                "idx": idx_all,
-            }
-            chunk_subrange_cache[key] = [rec]
-            return [rec]
-
         prim_ids = expander.inst_u32[start : start + cnt, 46]
         v_orig = expander.inst_u32[start : start + cnt, 47]
         i_orig = expander.inst_u32[start : start + cnt, 48]
-        area_scale = scale_est * scale_est
-        is_shell_inst = np.zeros((cnt,), dtype=bool)
-        for li in range(cnt):
-            pd = manifest["primDescs"][int(prim_ids[li])]
-            ic = int(pd["indexCount"])
-            if ic >= 3 and (ic % 3) == 0:
-                io = int(i_orig[li])
-                tris = idx_all[io : io + ic].reshape(-1, 3)
-                p0 = pos_all[tris[:, 0]]
-                p1 = pos_all[tris[:, 1]]
-                p2 = pos_all[tris[:, 2]]
-                areas = 0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1) * area_scale
-                if float(areas.max()) >= 0.05:
-                    is_shell_inst[li] = True
 
-        def pack_subset(mask: np.ndarray):
+        def pack_subset(sel: np.ndarray, sub_role: str):
             nonlocal unique_inst_cursor
-            sel = np.nonzero(mask)[0]
             if sel.size == 0:
                 return None
             sub_v = 0
             sub_i = 0
             loc_v = np.empty((sel.size,), dtype=np.uint32)
             loc_i = np.empty((sel.size,), dtype=np.uint32)
+            vc_arr = np.empty((sel.size,), dtype=np.uint32)
+            ic_arr = np.empty((sel.size,), dtype=np.uint32)
             p_parts = []
             i_parts = []
             for si_idx, li in enumerate(sel):
@@ -1091,6 +1116,8 @@ def export_parametric_campus(
                 io = int(i_orig[li])
                 loc_v[si_idx] = sub_v
                 loc_i[si_idx] = sub_i
+                vc_arr[si_idx] = vc
+                ic_arr[si_idx] = ic
                 p_parts.append(pos_all[vo : vo + vc])
                 i_parts.append(idx_all[io : io + ic] - np.uint32(vo) + np.uint32(sub_v))
                 sub_v += vc
@@ -1106,33 +1133,141 @@ def export_parametric_campus(
                 "i_count": sub_i,
                 "pos": np.concatenate(p_parts, axis=0),
                 "idx": np.concatenate(i_parts, axis=0),
+                "sub_role": sub_role,
+                "inst_v_ranges": (loc_v, vc_arr, loc_i, ic_arr),
             }
 
-        sh_rec = pack_subset(is_shell_inst)
-        in_rec = pack_subset(~is_shell_inst)
-        chunk_subrange_cache[key] = (sh_rec, in_rec)
-        return (sh_rec, in_rec)
+        if mode in ("ground", "koi"):
+            vc_arr = np.array([int(manifest["primDescs"][int(prim_ids[li])]["vertexCount"]) for li in range(cnt)], dtype=np.uint32)
+            ic_arr = np.array([int(manifest["primDescs"][int(prim_ids[li])]["indexCount"]) for li in range(cnt)], dtype=np.uint32)
+            inst_start = unique_inst_cursor
+            disk_chunks.append(inst_to_disk160(raw_inst_all[start : start + cnt], v_orig.copy(), i_orig.copy()))
+            unique_inst_cursor += cnt
+            rec = {
+                "inst_start": inst_start,
+                "inst_count": cnt,
+                "v_count": int(ch["totalVertices"]),
+                "i_count": int(ch["totalIndices"]),
+                "pos": pos_all,
+                "idx": idx_all,
+                "sub_role": mode,
+                "inst_v_ranges": (v_orig.copy(), vc_arr, i_orig.copy(), ic_arr),
+            }
+            chunk_subrange_cache[key] = [rec]
+            return [rec]
 
-    # 3. Bucket all static placements identically to campus_shell + campus_indoor
-    # bucket_key -> mat_idx -> list of placement dicts
-    # bucket_type: 0="场地", 1="Shell_ix_iz", 2="Indoor_ix_iz"
+        scale_safe = max(scale_est, 1e-4)
+        area_scale = scale_safe * scale_safe
+        span_est = float((pos_all.max(axis=0) - pos_all.min(axis=0)).max()) * scale_safe
+        is_single_wide_shell = (
+            mode == "shell"
+            and span_est > 260.0
+            and ref_wmat is not None
+            and chunk_ref_counts[chunk_idx] == 1
+        )
+        protect_occ_or_win = (mat["name"] in OCCLUDER_MATS) or ((mat["flags"] & MAT_EXT_WINDOW) != 0)
+
+        groups = defaultdict(list)
+        for li in range(cnt):
+            pd = manifest["primDescs"][int(prim_ids[li])]
+            vc = int(pd["vertexCount"])
+            ic = int(pd["indexCount"])
+            if vc == 0 or ic == 0:
+                continue
+            vo = int(v_orig[li])
+            io = int(i_orig[li])
+            vp = pos_all[vo : vo + vc]
+            ctr = 0.5 * (vp.min(axis=0) + vp.max(axis=0))
+            max_a = 0.0
+            if ic >= 3 and (ic % 3) == 0:
+                tris = idx_all[io : io + ic].reshape(-1, 3)
+                p0 = pos_all[tris[:, 0]]
+                p1 = pos_all[tris[:, 1]]
+                p2 = pos_all[tris[:, 2]]
+                areas = 0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1) * area_scale
+                max_a = float(areas.max())
+
+            if mode == "indoor":
+                sub_role = "indoor"
+                g_xz = 22.0 / scale_safe
+                g_y = 3.8 / scale_safe
+            elif mode == "split":
+                if max_a >= 0.05:
+                    sub_role = "shell"
+                    g_xz = 44.0 / scale_safe
+                    g_y = 10000.0 / scale_safe
+                else:
+                    sub_role = "indoor"
+                    g_xz = 22.0 / scale_safe
+                    g_y = 3.8 / scale_safe
+            elif mode == "outer":
+                sub_role = "outer"
+                g_xz = 128.0 / scale_safe
+                g_y = 10000.0 / scale_safe
+            else:
+                if is_single_wide_shell:
+                    wctr = ctr @ ref_wmat[:3, :3].T + ref_wmat[:3, 3]
+                    if not (-145.0 <= wctr[0] <= 195.0 and -155.0 <= wctr[2] <= 140.0):
+                        sub_role = "outer"
+                        g_xz = 128.0 / scale_safe
+                        g_y = 10000.0 / scale_safe
+                    elif max_a < SHELL_DETAIL_MAX_AREA:
+                        sub_role = "detail"
+                        g_xz = 56.0 / scale_safe
+                        g_y = 10000.0 / scale_safe
+                    else:
+                        sub_role = "shell"
+                        g_xz = 44.0 / scale_safe
+                        g_y = 10000.0 / scale_safe
+                else:
+                    if max_a < SHELL_DETAIL_MAX_AREA:
+                        sub_role = "detail"
+                        g_xz = 56.0 / scale_safe
+                        g_y = 10000.0 / scale_safe
+                    else:
+                        sub_role = "shell"
+                        g_xz = 44.0 / scale_safe
+                        g_y = 10000.0 / scale_safe
+
+            gx = int(math.floor(float(ctr[0]) / g_xz))
+            gy = int(math.floor(float(ctr[1]) / g_y))
+            gz = int(math.floor(float(ctr[2]) / g_xz))
+            groups[(sub_role, gx, gy, gz)].append(li)
+
+        recs = []
+        for (sub_role, _gx, _gy, _gz) in sorted(groups.keys()):
+            sel = np.asarray(groups[(sub_role, _gx, _gy, _gz)], dtype=np.int64)
+            r = pack_subset(sel, sub_role)
+            if r is not None:
+                recs.append(r)
+        chunk_subrange_cache[key] = recs
+        return recs
+
+    # 3. Bucket all static placements into 8 native culling/shadow/GI buckets:
+    # 0="场地", 1="Shell_ix_iz", 2="Indoor_ix_iy_iz", 3="ShellDetail_ix_iz",
+    # 4="Outer_ix_iz", 5="Koi_ix_iz", 6="Hall_ix_iy_iz", 7="ShellNoShad_ix_iz"
     cell_buckets = defaultdict(lambda: defaultdict(list))
-    cell_meta_map = {}  # cell_name -> (bucket_type, overlaps_pond)
+    cell_meta_map = {}  # cell_name -> bucket_type
     occluder_chunks = []
-    excl_occ_flags = MAT_TRANSPARENT | MAT_ALPHA_TEST | MAT_WATER | MAT_MIRROR | MAT_FOLIAGE | MAT_EXT_WINDOW
+    excl_occ_flags = MAT_TRANSPARENT | MAT_ALPHA_TEST | MAT_WATER | MAT_MIRROR | MAT_FOLIAGE | MAT_UNLIT | MAT_LIGHT
 
-    def add_placement(bucket_type: int, cell_name: str, mat_idx: int, world_mat: np.ndarray, rec: dict, overlaps_pond: bool = False):
+    def add_placement(bucket_type: int, cell_name: str, mat_idx: int, world_mat: np.ndarray, rec: dict):
         if rec is None or rec["v_count"] == 0 or rec["inst_count"] == 0:
             return
         wpos = rec["pos"] @ world_mat[:3, :3].T + world_mat[:3, 3]
         p_min = wpos.min(axis=0).astype(np.float32)
         p_max = wpos.max(axis=0).astype(np.float32)
         flags = 0
-        if bucket_type == 0 or (bucket_type == 1 and overlaps_pond):
+        if bucket_type == 0 or (
+            bucket_type in (1, 3, 7)
+            and float(p_min[0]) < 85.0 and float(p_max[0]) > -85.0
+            and float(p_min[2]) < 85.0 and float(p_max[2]) > -85.0
+            and float(p_min[1]) <= 0.12
+        ):
             flags |= PLACE_FLAG_STRIP_BOTTOM_CAP
         if not is_near_identity(world_mat):
             flags |= PLACE_FLAG_HAS_WORLD_MAT
-        cell_meta_map[cell_name] = (bucket_type, overlaps_pond)
+        cell_meta_map[cell_name] = bucket_type
         cell_buckets[cell_name][mat_idx].append({
             "world_mat": world_mat,
             "inst_start": rec["inst_start"],
@@ -1144,33 +1279,49 @@ def export_parametric_campus(
             "aabb_max": p_max,
         })
 
-        # Extract opaque occluders from Shell cells identically to legacy path
+        # Extract core architectural + opaque-window occluders with per-instance non-protruding inset
         mat = materials[mat_idx]
         idx = rec["idx"]
         if bucket_type == 1 and mat["name"] in OCCLUDER_MATS and (mat["flags"] & excl_occ_flags) == 0 and idx.shape[0] >= 3 and (idx.shape[0] % 3) == 0:
-            tris = idx.reshape(-1, 3)
-            p0 = wpos[tris[:, 0]]
-            p1 = wpos[tris[:, 1]]
-            p2 = wpos[tris[:, 2]]
-            fn = np.cross(p1 - p0, p2 - p0)
-            fn_len = np.linalg.norm(fn, axis=1)
-            area = 0.5 * fn_len
-            y_max = np.maximum(np.maximum(p0[:, 1], p1[:, 1]), p2[:, 1])
-            keep = (area >= 6.0) & (y_max > 1.2) & (fn_len > 1e-6)
-            if np.any(keep):
-                n_unit = fn[keep] / fn_len[keep, None]
-                ins = n_unit * 0.08
-                tri_pts = np.stack([p0[keep] - ins, p1[keep] - ins, p2[keep] - ins], axis=1)
+            det_sign = -1.0 if float(np.linalg.det(world_mat[:3, :3])) < 0.0 else 1.0
+            loc_v, vc_arr, loc_i, ic_arr = rec["inst_v_ranges"]
+            for li_idx in range(len(loc_v)):
+                vc = int(vc_arr[li_idx])
+                ic = int(ic_arr[li_idx])
+                if vc == 0 or ic < 3 or (ic % 3) != 0:
+                    continue
+                vo = int(loc_v[li_idx])
+                io = int(loc_i[li_idx])
+                iw = wpos[vo : vo + vc]
+                ctr = 0.5 * (iw.min(axis=0) + iw.max(axis=0))
+                if not (-145.0 <= float(ctr[0]) <= 195.0 and -155.0 <= float(ctr[2]) <= 140.0 and float(ctr[1]) >= -0.5):
+                    continue
+                tris = idx[io : io + ic].reshape(-1, 3)
+                p0 = wpos[tris[:, 0]]
+                p1 = wpos[tris[:, 1]]
+                p2 = wpos[tris[:, 2]]
+                fn = np.cross(p1 - p0, p2 - p0)
+                fn_len = np.linalg.norm(fn, axis=1)
+                area = 0.5 * fn_len
+                y_max = np.maximum(np.maximum(p0[:, 1], p1[:, 1]), p2[:, 1])
+                keep = (area >= 1.8) & (y_max > 0.25) & (fn_len > 1e-6)
+                if not np.any(keep):
+                    continue
+                n_units = (fn[keep] / fn_len[keep, None]) * det_sign
+                kp0 = p0[keep]
+                kp1 = p1[keep]
+                kp2 = p2[keep]
+                # Project all instance vertices onto each kept triangle normal to measure true solid thickness
+                projs = iw @ n_units.T  # (V, K)
+                thicks = projs.max(axis=0) - projs.min(axis=0)
+                thick_ok = thicks >= 0.03
+                if not np.any(thick_ok):
+                    continue
+                deltas = np.minimum(0.06, 0.35 * thicks[thick_ok])[:, None]
+                ins = n_units[thick_ok] * deltas
+                tri_pts = np.stack([kp0[thick_ok] - ins, kp1[thick_ok] - ins, kp2[thick_ok] - ins], axis=1)
                 occluder_chunks.append(tri_pts)
 
-    def cell_overlaps_pond(ix: int, iz: int) -> bool:
-        min_x = ix * SHELL_CELL_M - SHELL_CELL_M * 0.5
-        max_x = min_x + SHELL_CELL_M
-        min_z = iz * SHELL_CELL_M - SHELL_CELL_M * 0.5
-        max_z = min_z + SHELL_CELL_M
-        return min_x < 85.0 and max_x > -85.0 and min_z < 85.0 and max_z > -85.0
-
-    # Track whether any split chunk is referenced with differing scales (sanity check)
     for ni, n in static_nodes:
         top_name = top_ancestor_name_fn(ni)
         mat_idx = int(n["materialIndex"])
@@ -1227,63 +1378,75 @@ def export_parametric_campus(
                 "i_count": int(idx_b.shape[0]),
                 "pos": pos_b,
                 "idx": idx_b,
+                "sub_role": "indoor",
+                "inst_v_ranges": (
+                    np.array([0], dtype=np.uint32),
+                    np.array([pos_b.shape[0]], dtype=np.uint32),
+                    np.array([0], dtype=np.uint32),
+                    np.array([idx_b.shape[0]], dtype=np.uint32),
+                ),
             }
             wpos = pos_b @ wmat[:3, :3].T + wmat[:3, 3]
-            cx, cz = float(wpos[:, 0].mean()), float(wpos[:, 2].mean())
+            cx, cy, cz = float(wpos[:, 0].mean()), float(wpos[:, 1].mean()), float(wpos[:, 2].mean())
             ix = int(math.floor((cx + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
+            iy = int(math.floor(max(cy, 0.0) / INDOOR_FLOOR_H))
             iz = int(math.floor((cz + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
-            add_placement(2, f"Indoor_{ix}_{iz}", mat_idx, wmat, rec, False)
+            add_placement(6, f"Hall_{ix}_{iy}_{iz}", mat_idx, wmat, rec)
             continue
 
         chunk_idx = int(n["chunkIndex"])
-        is_indoor = any(k in top_name for k in INDOOR_KEYS) or any(k in n["name"] for k in INDOOR_KEYS)
-        force_indoor = (
-            "自华园" in top_name
-            or "板报与课件" in top_name
-            or "锦鲤" in top_name
-            or top_name == "东503 · 一体机屏幕"
-        )
-        need_split = (
-            is_indoor
-            and not force_indoor
-            and mat["name"] not in ALWAYS_SHELL_MATS
-            and mat["name"] in LARGE_SHELL_MATS
-        )
+        mode = classify_node_mode(top_name, n["name"], mat)
+        scale_est = float(np.cbrt(max(abs(np.linalg.det(wmat[:3, :3])), 1e-12)))
+        is_hall = any(k in top_name for k in HALL_INDOOR_KEYS) or top_name == "东503 · 一体机屏幕"
+        recs = get_chunk_subranges(chunk_idx, mode, mat, scale_est, wmat)
 
-        if top_name == "场地":
-            rec = build_chunk_subranges(chunk_idx, False)[0]
-            add_placement(0, "场地", mat_idx, wmat, rec, True)
-        elif need_split:
-            scale_est = float(np.cbrt(max(abs(np.linalg.det(wmat[:3, :3])), 1e-12)))
-            sh_rec, in_rec = build_chunk_subranges(chunk_idx, True, scale_est)
-            if sh_rec is not None:
-                swpos = sh_rec["pos"] @ wmat[:3, :3].T + wmat[:3, 3]
-                six = int(math.floor((float(swpos[:, 0].mean()) + SHELL_CELL_M * 0.5) / SHELL_CELL_M))
-                siz = int(math.floor((float(swpos[:, 2].mean()) + SHELL_CELL_M * 0.5) / SHELL_CELL_M))
-                add_placement(1, f"Shell_{six}_{siz}", mat_idx, wmat, sh_rec, cell_overlaps_pond(six, siz))
-            if in_rec is not None:
-                iwpos = in_rec["pos"] @ wmat[:3, :3].T + wmat[:3, 3]
-                iix = int(math.floor((float(iwpos[:, 0].mean()) + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
-                iiz = int(math.floor((float(iwpos[:, 2].mean()) + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
-                add_placement(2, f"Indoor_{iix}_{iiz}", mat_idx, wmat, in_rec, False)
-        elif is_indoor and (force_indoor or mat["name"] not in ALWAYS_SHELL_MATS):
-            rec = build_chunk_subranges(chunk_idx, False)[0]
-            if rec is not None:
-                wpos = rec["pos"] @ wmat[:3, :3].T + wmat[:3, 3]
-                ix = int(math.floor((float(wpos[:, 0].mean()) + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
-                iz = int(math.floor((float(wpos[:, 2].mean()) + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
-                add_placement(2, f"Indoor_{ix}_{iz}", mat_idx, wmat, rec, False)
-        else:
-            rec = build_chunk_subranges(chunk_idx, False)[0]
-            if rec is not None:
-                wpos = rec["pos"] @ wmat[:3, :3].T + wmat[:3, 3]
-                ix = int(math.floor((float(wpos[:, 0].mean()) + SHELL_CELL_M * 0.5) / SHELL_CELL_M))
-                iz = int(math.floor((float(wpos[:, 2].mean()) + SHELL_CELL_M * 0.5) / SHELL_CELL_M))
-                add_placement(1, f"Shell_{ix}_{iz}", mat_idx, wmat, rec, cell_overlaps_pond(ix, iz))
+        for rec in recs:
+            sub_role = rec["sub_role"]
+            wpos = rec["pos"] @ wmat[:3, :3].T + wmat[:3, 3]
+            wctr = 0.5 * (wpos.min(axis=0) + wpos.max(axis=0))
+            wx, wy, wz = float(wctr[0]), float(wctr[1]), float(wctr[2])
+
+            if sub_role == "ground":
+                add_placement(0, "场地", mat_idx, wmat, rec)
+            elif sub_role == "koi":
+                ix = int(math.floor((wx + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
+                iz = int(math.floor((wz + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
+                add_placement(5, f"Koi_{ix}_{iz}", mat_idx, wmat, rec)
+            elif sub_role == "indoor":
+                ix = int(math.floor((wx + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
+                iy = int(math.floor(max(wy, 0.0) / INDOOR_FLOOR_H))
+                iz = int(math.floor((wz + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
+                if is_hall:
+                    add_placement(6, f"Hall_{ix}_{iy}_{iz}", mat_idx, wmat, rec)
+                else:
+                    add_placement(2, f"Indoor_{ix}_{iy}_{iz}", mat_idx, wmat, rec)
+            else:
+                in_core = (
+                    sub_role != "outer"
+                    and (-145.0 <= wx <= 195.0)
+                    and (-155.0 <= wz <= 140.0)
+                    and top_name not in ("天际线", "校界")
+                )
+                if not in_core:
+                    ix = int(math.floor((wx + OUTER_CELL_M * 0.5) / OUTER_CELL_M))
+                    iz = int(math.floor((wz + OUTER_CELL_M * 0.5) / OUTER_CELL_M))
+                    add_placement(4, f"Outer_{ix}_{iz}", mat_idx, wmat, rec)
+                elif (mat["flags"] & NON_SHADOW_MAT_FLAGS) != 0:
+                    ix = int(math.floor((wx + DETAIL_CELL_M * 0.5) / DETAIL_CELL_M))
+                    iz = int(math.floor((wz + DETAIL_CELL_M * 0.5) / DETAIL_CELL_M))
+                    add_placement(7, f"ShellNoShad_{ix}_{iz}", mat_idx, wmat, rec)
+                elif sub_role == "detail":
+                    ix = int(math.floor((wx + DETAIL_CELL_M * 0.5) / DETAIL_CELL_M))
+                    iz = int(math.floor((wz + DETAIL_CELL_M * 0.5) / DETAIL_CELL_M))
+                    add_placement(3, f"ShellDetail_{ix}_{iz}", mat_idx, wmat, rec)
+                else:
+                    ix = int(math.floor((wx + SHELL_CELL_M * 0.5) / SHELL_CELL_M))
+                    iz = int(math.floor((wz + SHELL_CELL_M * 0.5) / SHELL_CELL_M))
+                    add_placement(1, f"Shell_{ix}_{iz}", mat_idx, wmat, rec)
 
     # 4. Sort cells & build packed placements/surfaces tables
     def cell_sort_key(cname: str):
-        bt = cell_meta_map[cname][0]
+        bt = cell_meta_map[cname]
         return (bt, cname)
 
     cells_meta = []
@@ -1295,7 +1458,7 @@ def export_parametric_campus(
     total_indices = 0
 
     for cname in sorted(cell_buckets.keys(), key=cell_sort_key):
-        bt, _ov = cell_meta_map[cname]
+        bt = cell_meta_map[cname]
         surf_start = len(surfaces_list)
         for mat_idx in sorted(cell_buckets[cname].keys()):
             plist = cell_buckets[cname][mat_idx]
@@ -1830,37 +1993,57 @@ def main():
             cur = p
         return nodes[node_idx]["name"]
 
-    # 1. Identify CC0 scanned trees container
-    cc0_node_set = set()
-    cc0_container = find_first("校园 · CC0实拍乔木")
+    # 1. Identify instanced trees container (procedural Web v8 default, legacy CC0 fallback)
+    tree_node_set = set()
+    tree_container = find_first("校园 · 实例化乔木")
+    if tree_container < 0:
+        tree_container = find_first("校园 · CC0实拍乔木")
     tree_mesh_mats = defaultdict(list)
-    if cc0_container >= 0:
-        collect_subtree(cc0_container, cc0_node_set)
-        for ni in children[cc0_container]:
+    tree_mesh_cols = defaultdict(list)
+    if tree_container >= 0:
+        collect_subtree(tree_container, tree_node_set)
+        for ni in sorted(tree_node_set):
             nd = nodes[ni]
             if nd["chunkType"] == 2 and nd["chunkIndex"] >= 0:
                 tree_mesh_mats[nd["chunkIndex"]].append(nd["worldMat"])
+                tree_mesh_cols[nd["chunkIndex"]].append(nd.get("instColor", [1.0, 1.0, 1.0]))
 
-    # Export CC0 3D tree prototypes + instance matrices
+    # Remove obsolete CC0 glTF exports if present
+    for ext in (".gltf", ".bin", ".gltf.import"):
+        old_cc0 = TREES_OUT_DIR / f"cc0_trees{ext}"
+        if old_cc0.exists():
+            old_cc0.unlink()
+
+    # Export 3D tree prototypes + instance matrices & colors
     if tree_mesh_mats:
         tw = GltfWriter(manifest, tex_info, uri_prefix="../")
         tree_inst_meta = []
+        total_proto_verts = 0
+        total_proto_tris = 0
+        total_tree_insts = 0
         for bm_idx in sorted(tree_mesh_mats.keys()):
             bm = baked_descs[bm_idx]
             pos, norm, uv, col, idx = get_baked_geom(bm_idx)
+            total_proto_verts += int(pos.shape[0])
+            total_proto_tris += int(idx.shape[0] // 3)
+            total_tree_insts += len(tree_mesh_mats[bm_idx])
             mi = tw.add_mesh(bm["name"], [(bm["materialIndex"], pos, norm, uv, col, idx)])
             tw.add_node(bm["name"], mesh_idx=mi, is_root=True)
             tree_inst_meta.append({
                 "name": bm["name"],
                 "material": materials[bm["materialIndex"]]["name"],
                 "matrices": tree_mesh_mats[bm_idx],
+                "colors": tree_mesh_cols[bm_idx],
             })
-        tw.write(TREES_OUT_DIR / "cc0_trees.gltf")
+        tw.write(TREES_OUT_DIR / "campus_trees.gltf")
         TREES_OUT_DIR.mkdir(parents=True, exist_ok=True)
         (TREES_OUT_DIR / "tree_instances.json").write_text(
             json.dumps({"meshes": tree_inst_meta}, ensure_ascii=False), encoding="utf-8"
         )
-        log(f"Exported {len(tree_inst_meta)} CC0 tree prototypes with {len(children[cc0_container]) // max(1, len(tree_inst_meta))}~ trees")
+        log(
+            f"Exported {len(tree_inst_meta)} campus tree prototypes "
+            f"({total_proto_verts} unique verts, {total_proto_tris} unique tris, {total_tree_insts} total instances)"
+        )
 
     # 2. Identify dynamic & toggleable subtrees
     dynamic_roots = []
@@ -1894,7 +2077,7 @@ def main():
     dynamic_set = set()
     for r in dynamic_roots:
         collect_subtree(r, dynamic_set)
-    dynamic_set -= cc0_node_set
+    dynamic_set -= tree_node_set
 
     # Remove obsolete unbatched/glTF static shell & indoor exports if present
     for old_name in ("campus_grounds", "campus_academic", "campus_library", "campus_outer", "campus_shell", "campus_indoor"):
@@ -1908,7 +2091,7 @@ def main():
     static_nodes = []
 
     for i, n in enumerate(nodes):
-        if i in cc0_node_set or i in dynamic_set:
+        if i in tree_node_set or i in dynamic_set:
             continue
         if n["chunkType"] == 0 or n["chunkIndex"] < 0 or n["materialIndex"] < 0:
             continue
@@ -1961,9 +2144,12 @@ def main():
     sw.write(CAMPUS_OUT_DIR / "special_surfaces.gltf")
     disable_gltf_lods(CAMPUS_OUT_DIR / "special_surfaces.gltf")
 
-    # Write dynamic_props.gltf preserving hierarchy and local transforms
+    # Write dynamic_props.gltf preserving hierarchy and local transforms (with lossless mesh deduplication)
     dw = GltfWriter(manifest, tex_info, uri_prefix="../")
     dyn_to_gltf = {}
+    dyn_mesh_cache: dict[bytes, int] = {}
+    dyn_mesh_total = 0
+    dyn_mesh_reused = 0
     dyn_sorted = sorted(dynamic_set)
     for ni in dyn_sorted:
         n = nodes[ni]
@@ -1988,7 +2174,22 @@ def main():
             else:
                 pos, norm, uv, col, idx = get_baked_geom(n["chunkIndex"])
             if pos.shape[0] > 0:
-                mesh_idx = dw.add_mesh(n["name"], [(n["materialIndex"], pos, norm, uv, col, idx)])
+                dyn_mesh_total += 1
+                h = hashlib.sha256()
+                h.update(struct.pack("<iIII", n["materialIndex"], pos.shape[0], idx.shape[0], col.shape[0]))
+                h.update(np.ascontiguousarray(pos, dtype=np.float32).tobytes())
+                h.update(np.ascontiguousarray(norm, dtype=np.float32).tobytes())
+                h.update(np.ascontiguousarray(uv, dtype=np.float32).tobytes())
+                h.update(np.ascontiguousarray(col, dtype=np.uint8).tobytes())
+                h.update(np.ascontiguousarray(idx, dtype=np.uint32).tobytes())
+                key = h.digest()
+                cached_mi = dyn_mesh_cache.get(key)
+                if cached_mi is not None:
+                    mesh_idx = cached_mi
+                    dyn_mesh_reused += 1
+                else:
+                    mesh_idx = dw.add_mesh(n["name"], [(n["materialIndex"], pos, norm, uv, col, idx)])
+                    dyn_mesh_cache[key] = mesh_idx
 
         mat_flat = None if is_near_identity(lmat) else mat4_to_flat16(lmat)
         g_idx = dw.add_node(n["name"], mesh_idx=mesh_idx, matrix16=mat_flat, is_root=is_root)
@@ -2001,6 +2202,11 @@ def main():
             p_node.setdefault("children", []).append(dyn_to_gltf[ni])
 
     dw.write(CAMPUS_OUT_DIR / "dynamic_props.gltf")
+    dyn_bin_mb = (CAMPUS_OUT_DIR / "dynamic_props.bin").stat().st_size / (1024 * 1024)
+    log(
+        f"Dynamic props dedup: {len(dyn_mesh_cache)} unique meshes / {dyn_mesh_total} total "
+        f"(reused {dyn_mesh_reused}, bin={dyn_bin_mb:.2f} MiB)"
+    )
     disable_gltf_lods(CAMPUS_OUT_DIR / "dynamic_props.gltf")
 
     # Copy gameplay, materials meta, optional student crowd, and UI images

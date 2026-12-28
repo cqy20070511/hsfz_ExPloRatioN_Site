@@ -102,6 +102,7 @@ window.stageCpp = async () => {
   }
 
   const tmpInstMat = new T.Matrix4()
+  const tmpInstCol = new T.Color()
   const tmpWorldMat = new T.Matrix4()
   const nodeIdxMap = new Map()
   model.traverse(o => {
@@ -131,6 +132,15 @@ window.stageCpp = async () => {
       for (let ic = 0; ic < o.count; ic++) {
         o.getMatrixAt(ic, tmpInstMat)
         tmpWorldMat.multiplyMatrices(o.matrixWorld, tmpInstMat)
+        let instColor = null
+        if (o.instanceColor) {
+          o.getColorAt(ic, tmpInstCol)
+          instColor = [
+            +tmpInstCol.r.toFixed(4),
+            +tmpInstCol.g.toFixed(4),
+            +tmpInstCol.b.toFixed(4),
+          ]
+        }
         nodes.push({
           name: `${o.name || '实例'} #${ic}`,
           parentIndex: containerNodeIdx,
@@ -139,6 +149,7 @@ window.stageCpp = async () => {
           materialIndex: matIndex,
           worldMat: tmpWorldMat.elements.slice(),
           flags,
+          ...(instColor ? { instColor } : {}),
         })
       }
       return
@@ -190,6 +201,7 @@ window.stageCpp = async () => {
     if (mName.startsWith('舞台追光')) flags |= (1 << 11) | 4 | 2 | 1 // additiveBeam | doubleSide | transparent | unlit
     if ((m.alphaTest ?? 0) > 0.0) flags |= 512 // alphaTest
     if (m.vertexColors) flags |= 1024 // vertexColor
+    if (mName === 'bark' || mName === 'palmBark') flags |= (1 << 13) // bark
     const col = m.color || m.uniforms?.tint?.value
     return {
       name: mName,

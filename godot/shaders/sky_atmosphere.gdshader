@@ -6,6 +6,7 @@ uniform float u_dusk : hint_range(0.0, 1.0) = 0.0;
 uniform float u_rain : hint_range(0.0, 1.0) = 0.0;
 uniform float u_cloud_coverage : hint_range(0.0, 1.0) = 0.28;
 uniform float u_cloud_density = 1.15;
+uniform int u_cloud_steps = 12;
 uniform float u_time_offset = 0.0;
 uniform sampler3D u_cloud_3d : filter_linear, repeat_enable;
 uniform sampler2D u_weather_tex : filter_linear_mipmap, repeat_enable;
@@ -85,57 +86,62 @@ vec4 march_clouds(vec3 dir, vec3 sun_dir, float t, vec2 sky_uv) {
 		return vec4(0.0);
 	}
 
-	const int STEPS = 12;
-	float dt = (t1 - t0) / float(STEPS);
-	float jitter = fract(52.9829189 * fract(dot(floor(sky_uv * vec2(1024.0, 512.0)), vec2(0.06711056, 0.00583715))));
-	float dist = t0 + dt * (0.275 + jitter * 0.45);
-
-	vec3 sun_m = normalize(vec3(sun_dir.x, max(sun_dir.y, 0.14), sun_dir.z));
-	float cos_s = dot(dir, sun_dir);
-	float hg_dual = mix(hg_phase(cos_s, -0.25), hg_phase(cos_s, 0.70), 0.62) * 4.2;
-	float phase = mix(clamp(hg_dual, 0.58, 1.95), 0.85, u_rain * 0.75);
-
-	vec3 c_sun = mix(vec3(1.55, 1.48, 1.38), vec3(2.25, 0.96, 0.42), u_dusk);
-	vec3 c_amb = mix(vec3(0.36, 0.49, 0.74), vec3(0.30, 0.23, 0.34), u_dusk);
-	c_sun = mix(c_sun, vec3(0.36, 0.41, 0.48), u_rain);
-	c_amb = mix(c_amb, vec3(0.12, 0.15, 0.19), u_rain);
-	c_sun = mix(c_sun, vec3(0.065, 0.082, 0.12), u_night);
-	c_amb = mix(c_amb, vec3(0.024, 0.032, 0.056), u_night);
-
 	vec3 accum_rgb = vec3(0.0);
 	float trans = 1.0;
 
-	for (int i = 0; i < STEPS; i++) {
-		vec3 p_km = dir * dist;
-		float h_km = length(p_km + vec3(0.0, R_EARTH, 0.0)) - R_EARTH;
-		float h_frac = clamp((h_km - H_BOTTOM) / (H_TOP - H_BOTTOM), 0.0, 1.0);
-		float lod_fade = 1.0 - smoothstep(6.0, 18.0, dist);
-		float dens = sample_cloud_density(p_km, h_frac, lod_fade, t, u_cloud_coverage, true);
-		if (dens > 0.002) {
-			float od = 0.0;
-			const float l_dists[4] = float[4](0.13, 0.32, 0.64, 1.15);
-			const float l_wts[4] = float[4](0.16, 0.24, 0.38, 0.60);
-			for (int j = 0; j < 4; j++) {
-				vec3 lp = p_km + sun_m * l_dists[j];
-				float lh_km = length(lp + vec3(0.0, R_EARTH, 0.0)) - R_EARTH;
-				if (lh_km < H_TOP) {
-					float lh_frac = clamp((lh_km - H_BOTTOM) / (H_TOP - H_BOTTOM), 0.0, 1.0);
-					od += sample_cloud_density(lp, lh_frac, 0.0, t, u_cloud_coverage, false) * l_wts[j];
-				}
-			}
-			float ms = max(exp(-od * 1.45), exp(-od * 0.34) * 0.56);
-			float powder = 0.76 + 0.34 * (1.0 - exp(-dens * dt * 2.6));
-			vec3 lum = c_amb * mix(0.58, 1.22, h_frac) + c_sun * ms * powder * phase;
+	if (u_cloud_steps > 0) {
+		int steps = clamp(u_cloud_steps, 1, 16);
+		float dt = (t1 - t0) / float(steps);
+		float jitter = fract(52.9829189 * fract(dot(floor(sky_uv * vec2(1024.0, 512.0)), vec2(0.06711056, 0.00583715))));
+		float dist = t0 + dt * (0.275 + jitter * 0.45);
 
-			float step_tr = exp(-dens * dt * 1.85);
-			accum_rgb += trans * (1.0 - step_tr) * lum;
-			trans *= step_tr;
-			if (trans < 0.02) {
-				trans = 0.0;
+		vec3 sun_m = normalize(vec3(sun_dir.x, max(sun_dir.y, 0.14), sun_dir.z));
+		float cos_s = dot(dir, sun_dir);
+		float hg_dual = mix(hg_phase(cos_s, -0.25), hg_phase(cos_s, 0.70), 0.62) * 4.2;
+		float phase = mix(clamp(hg_dual, 0.58, 1.95), 0.85, u_rain * 0.75);
+
+		vec3 c_sun = mix(vec3(1.55, 1.48, 1.38), vec3(2.25, 0.96, 0.42), u_dusk);
+		vec3 c_amb = mix(vec3(0.36, 0.49, 0.74), vec3(0.30, 0.23, 0.34), u_dusk);
+		c_sun = mix(c_sun, vec3(0.36, 0.41, 0.48), u_rain);
+		c_amb = mix(c_amb, vec3(0.12, 0.15, 0.19), u_rain);
+		c_sun = mix(c_sun, vec3(0.026, 0.034, 0.052), u_night);
+		c_amb = mix(c_amb, vec3(0.009, 0.013, 0.024), u_night);
+
+		for (int i = 0; i < 16; i++) {
+			if (i >= steps) {
 				break;
 			}
+			vec3 p_km = dir * dist;
+			float h_km = length(p_km + vec3(0.0, R_EARTH, 0.0)) - R_EARTH;
+			float h_frac = clamp((h_km - H_BOTTOM) / (H_TOP - H_BOTTOM), 0.0, 1.0);
+			float lod_fade = 1.0 - smoothstep(6.0, 18.0, dist);
+			float dens = sample_cloud_density(p_km, h_frac, lod_fade, t, u_cloud_coverage, true);
+			if (dens > 0.002) {
+				float od = 0.0;
+				const float l_dists[4] = float[4](0.13, 0.32, 0.64, 1.15);
+				const float l_wts[4] = float[4](0.16, 0.24, 0.38, 0.60);
+				for (int j = 0; j < 4; j++) {
+					vec3 lp = p_km + sun_m * l_dists[j];
+					float lh_km = length(lp + vec3(0.0, R_EARTH, 0.0)) - R_EARTH;
+					if (lh_km < H_TOP) {
+						float lh_frac = clamp((lh_km - H_BOTTOM) / (H_TOP - H_BOTTOM), 0.0, 1.0);
+						od += sample_cloud_density(lp, lh_frac, 0.0, t, u_cloud_coverage, false) * l_wts[j];
+					}
+				}
+				float ms = max(exp(-od * 1.45), exp(-od * 0.34) * 0.56);
+				float powder = 0.76 + 0.34 * (1.0 - exp(-dens * dt * 2.6));
+				vec3 lum = c_amb * mix(0.58, 1.22, h_frac) + c_sun * ms * powder * phase;
+
+				float step_tr = exp(-dens * dt * 1.85);
+				accum_rgb += trans * (1.0 - step_tr) * lum;
+				trans *= step_tr;
+				if (trans < 0.02) {
+					trans = 0.0;
+					break;
+				}
+			}
+			dist += dt;
 		}
-		dist += dt;
 	}
 
 	// 1-tap high-altitude wispy cirrus
@@ -144,7 +150,7 @@ vec4 march_clouds(vec3 dir, vec3 sun_dir, float t, vec2 sky_uv) {
 	float cir = texture(u_weather_tex, cuv).b * (1.0 - u_rain * 0.85);
 	float cir_alpha = clamp(cir * 0.52, 0.0, 0.55) * trans;
 	vec3 cir_col = mix(vec3(1.18, 1.18, 1.22), vec3(1.75, 0.86, 0.44), u_dusk);
-	cir_col = mix(cir_col, vec3(0.055, 0.072, 0.115), u_night);
+	cir_col = mix(cir_col, vec3(0.022, 0.030, 0.050), u_night);
 	accum_rgb += cir_col * cir_alpha;
 	trans *= (1.0 - cir_alpha);
 
@@ -184,15 +190,15 @@ vec3 eval_atmosphere(vec3 dir, vec3 sun_dir) {
 	col = mix(col, col_rain, u_rain * (1.0 - u_night * 0.6));
 
 	// Urban Guangzhou night skyglow
-	vec3 night_zenith = vec3(0.015, 0.024, 0.048);
-	vec3 night_horizon = mix(vec3(0.052, 0.062, 0.092), vec3(0.076, 0.068, 0.066), u_rain);
+	vec3 night_zenith = vec3(0.006, 0.010, 0.022);
+	vec3 night_horizon = mix(vec3(0.020, 0.025, 0.040), vec3(0.028, 0.027, 0.032), u_rain);
 	vec3 col_night = mix(night_zenith, night_horizon, pow(1.0 - up, 2.5));
 	col = mix(col, col_night, u_night);
 
 	// Below-horizon ground bounce
 	if (dir.y < 0.0) {
 		float down = smoothstep(0.0, 0.22, -dir.y);
-		vec3 gnd = mix(vec3(0.14, 0.16, 0.15), vec3(0.018, 0.022, 0.030), u_night);
+		vec3 gnd = mix(vec3(0.14, 0.16, 0.15), vec3(0.007, 0.009, 0.014), u_night);
 		gnd = mix(gnd, vec3(0.12, 0.09, 0.08), u_dusk * 0.5);
 		col = mix(col, gnd, down);
 	}
@@ -220,7 +226,7 @@ void sky() {
 			float c_tint = smoothstep(cov_lo, cov_hi, cov_raw) * smoothstep(0.02, 0.16, dir.y) * 0.38;
 			vec3 env_cld = mix(vec3(0.95, 0.96, 0.98), vec3(1.10, 0.64, 0.40), u_dusk);
 			env_cld = mix(env_cld, vec3(0.20, 0.23, 0.28), u_rain);
-			env_cld = mix(env_cld, vec3(0.026, 0.034, 0.052), u_night);
+			env_cld = mix(env_cld, vec3(0.010, 0.014, 0.024), u_night);
 			col = mix(col, env_cld, c_tint);
 		}
 		COLOR = col;

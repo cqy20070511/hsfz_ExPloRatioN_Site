@@ -352,7 +352,7 @@ jobs:
           | **Windows 10+ (x64)** | \`Shipai-Godot-Windows-x64.zip\` | 完整解压后双击 \`Shipai.exe\`（保留同目录 \`Shipai.pck\`） |
           | **Linux (x64)** | \`Shipai-Godot-Linux-x64.zip\` | 完整解压后运行 \`./Shipai.x86_64\`（保留同目录 \`Shipai.pck\`） |
 
-          校验值见 \`SHA256SUMS.txt\`。包内含 \`Shipai.pck\`、\`VoxelGICore\`、CC0 实拍树木与 3D 一体机 AI 权重（Generals.io & DouZero FP16）。
+          校验值见 \`SHA256SUMS.txt\`。包内含 \`Shipai.pck\`、\`VoxelGICore\`、程序化乔木与 3D 一体机 AI 权重（Generals.io & DouZero FP16）。
           EOF
 
           ASSETS=(

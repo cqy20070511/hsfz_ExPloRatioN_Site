@@ -3,7 +3,6 @@ extends Control
 
 signal closed
 
-const AI_COUNT_OPTIONS: Array[int] = [3, 5, 7]
 const SPEED_OPTIONS: Array[int] = [1, 2, 4]
 const BASE_TICK_SEC: float = 0.5
 
@@ -30,8 +29,8 @@ var _turn_badge: Control
 var _leaderboard_ctrl: Control
 var _ctrl_bar: PanelContainer
 var _speed_btn: Button
+var _diff_btn: Button
 var _pause_btn: Button
-var _ai_btn: Button
 var _help_popover: PanelContainer
 var _overlay_wrap: CenterContainer
 var _overlay_title: Label
@@ -43,7 +42,6 @@ var _tex_city: Texture2D
 var _tex_mountain: Texture2D
 var _sb_hud_card: StyleBoxFlat
 
-var _ai_count: int = GeneralsEngine.DEFAULT_AI_COUNT
 var _weights_ready: bool = false
 var _embedded: bool = false
 var _speed_idx: int = 0
@@ -173,16 +171,14 @@ func setup(font: Font) -> void:
 	)
 	crow.add_child(_speed_btn)
 
+	_diff_btn = _make_pill_btn(GeneralsEngine.DIFFICULTY_NAMES[engine.difficulty], func() -> void:
+		engine.difficulty = (engine.difficulty + 1) % GeneralsEngine.DIFFICULTY_NAMES.size()
+		_diff_btn.text = GeneralsEngine.DIFFICULTY_NAMES[engine.difficulty]
+	)
+	crow.add_child(_diff_btn)
+
 	_pause_btn = _make_pill_btn("暂停", _toggle_pause)
 	crow.add_child(_pause_btn)
-
-	_ai_btn = _make_pill_btn("%d AI" % _ai_count, func() -> void:
-		var idx := AI_COUNT_OPTIONS.find(_ai_count)
-		_ai_count = AI_COUNT_OPTIONS[(idx + 1) % AI_COUNT_OPTIONS.size()]
-		_ai_btn.text = "%d AI" % _ai_count
-		_start_new_match()
-	)
-	crow.add_child(_ai_btn)
 
 	crow.add_child(_make_pill_btn("重开", _start_new_match))
 
@@ -369,7 +365,7 @@ func _exit_tree() -> void:
 
 
 func _start_new_match() -> void:
-	engine.new_game(GeneralsEngine.DEFAULT_GRID_W, GeneralsEngine.DEFAULT_GRID_H, _ai_count)
+	engine.new_game()
 	_selected_idx = engine.general_idx[0]
 	_hover_idx = -1
 	_split_half = false

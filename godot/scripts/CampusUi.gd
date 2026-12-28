@@ -4,6 +4,8 @@ extends CanvasLayer
 @export var player: PlayerController
 @export var weather: WeatherAtmosphere
 @export var campus_world: CampusWorld
+@export var planar_reflector: PlanarReflector
+@export var campus_loader: CampusLoader
 
 const GLASS_BG := Color(0.075, 0.180, 0.216, 0.81)
 const GLASS_BG_HOVER := Color(0.110, 0.259, 0.306, 0.89)
@@ -24,9 +26,8 @@ var _weather_btn: Button
 var _weather_icon_ctrl: Control
 var _weather_label: Label
 var _fly_btn_ctrl: Control
-var _gi_btn_ctrl: Control
 var _fs_btn_ctrl: Control
-var _dbg_btn_ctrl: Control
+var _settings_btn_ctrl: Control
 
 var _minimap: MiniMapWidget
 var _footprint_label: Label
@@ -46,11 +47,9 @@ var _dbg_stats_label: Label
 var _dbg_pos_label: Label
 var _dbg_speed_label: Label
 var _dbg_vp_label: Label
-var _dbg_gi_chk: CheckBox
-var _dbg_ssao_chk: CheckBox
-var _dbg_ssil_chk: CheckBox
-var _dbg_bloom_chk: CheckBox
-var _dbg_pacing_btn: Button
+
+var settings_manager: SettingsManager = SettingsManager.new()
+var _settings_modal: SettingsModal
 
 var _map_modal: CampusMapModal
 var _plan_modal: FloorPlanModal
@@ -77,7 +76,6 @@ var _quiz_feedback: String = ""
 
 var _hud_visible: bool = true
 var _debug_visible: bool = false
-var _ui_sync_guard: bool = false
 var _last_lift_floor: int = -2
 var _last_prompt_kind: int = -1
 var _last_prompt_text: String = ""
@@ -85,7 +83,6 @@ var _debug_refresh_timer: float = 0.0
 var _last_place_name: String = ""
 var _last_fp_bool: int = -1
 var _last_weather_idx: int = -1
-var _last_gi_bool: int = -1
 var _last_fly_bool: int = -1
 var _last_collected_count: int = -1
 var _last_hint_captured: int = -1
@@ -123,6 +120,7 @@ func _ready() -> void:
 
 	if campus_world != null:
 		campus_world.modal_changed.connect(_on_world_modal_changed)
+	call_deferred("_init_settings")
 
 
 func _create_cjk_font() -> Font:
@@ -334,23 +332,19 @@ func _build_top_right_bar() -> void:
 	_weather_label.add_theme_color_override("font_color", Color.WHITE)
 	wh.add_child(_weather_label)
 
-	# 4 circular glass icon buttons
+	# 3 circular glass icon buttons (keep only intuitive everyday controls; rest live in Settings)
 	_fly_btn_ctrl = _add_circle_icon_btn(row, "俯瞰飞行 (V)", _draw_fly_icon, func() -> void:
 		if player != null:
 			player.toggle_fly_mode()
-	)
-	_gi_btn_ctrl = _add_circle_icon_btn(row, "切换 VoxelGI (G)", _draw_gi_icon, func() -> void:
-		if weather != null:
-			var on := weather.toggle_voxel_gi()
-			if player != null:
-				player.show_toast("VoxelGI：%s" % ("开启" if on else "关闭"))
 	)
 	_fs_btn_ctrl = _add_circle_icon_btn(row, "全屏切换 (F11)", _draw_fs_icon, func() -> void:
 		if player != null:
 			player.toggle_fullscreen()
 	)
-	_dbg_btn_ctrl = _add_circle_icon_btn(row, "显示/隐藏调试信息 (F3)", _draw_dbg_icon, func() -> void:
-		toggle_debug()
+	_settings_btn_ctrl = _add_circle_icon_btn(row, "设置 (Esc / ,)", _draw_settings_icon, func() -> void:
+		if player != null:
+			player.set_mouse_captured(false)
+		toggle_modal("settings")
 	)
 
 
@@ -412,18 +406,6 @@ func _draw_fly_icon() -> void:
 	_fly_btn_ctrl.draw_line(c + Vector2(0, h * 0.92), c + Vector2(h * 0.85, h * 0.52), col, 1.6, true)
 
 
-func _draw_gi_icon() -> void:
-	var c := _gi_btn_ctrl.size * 0.5
-	var active := weather != null and weather.is_voxel_gi_enabled()
-	var col := AMBER if active else Color(1, 1, 1, 0.55)
-	_gi_btn_ctrl.draw_arc(c, 5.5, 0.0, TAU, 16, col, 1.7, true)
-	if active:
-		_gi_btn_ctrl.draw_circle(c, 2.5, col)
-	for i in 4:
-		var a := float(i) * (PI * 0.5) + PI * 0.25
-		_gi_btn_ctrl.draw_line(c + Vector2(cos(a), sin(a)) * 7.5, c + Vector2(cos(a), sin(a)) * 10.0, col, 1.5, true)
-
-
 func _draw_fs_icon() -> void:
 	var c := _fs_btn_ctrl.size * 0.5
 	var h := 7.5
@@ -439,13 +421,16 @@ func _draw_fs_icon() -> void:
 	_fs_btn_ctrl.draw_line(c + Vector2(h, h), c + Vector2(h, h - k), col, 1.6, true)
 
 
-func _draw_dbg_icon() -> void:
-	var c := _dbg_btn_ctrl.size * 0.5
-	var col := AMBER if _debug_visible else Color.WHITE
-	_dbg_btn_ctrl.draw_rect(Rect2(c - Vector2(8.0, 6.8), Vector2(16.0, 13.6)), col, false, 1.6)
-	_dbg_btn_ctrl.draw_line(c + Vector2(-4.4, -2.6), c + Vector2(-1.2, 0.0), col, 1.5, true)
-	_dbg_btn_ctrl.draw_line(c + Vector2(-1.2, 0.0), c + Vector2(-4.4, 2.6), col, 1.5, true)
-	_dbg_btn_ctrl.draw_line(c + Vector2(0.4, 2.6), c + Vector2(4.4, 2.6), col, 1.5, true)
+func _draw_settings_icon() -> void:
+	var c := _settings_btn_ctrl.size * 0.5
+	var active := _settings_modal != null and _settings_modal.visible
+	var col := AMBER if active else Color.WHITE
+	_settings_btn_ctrl.draw_arc(c, 5.2, 0.0, TAU, 18, col, 1.7, true)
+	_settings_btn_ctrl.draw_arc(c, 2.2, 0.0, TAU, 12, col, 1.4, true)
+	for i in 8:
+		var a := float(i) * (PI * 0.25)
+		var dir := Vector2(cos(a), sin(a))
+		_settings_btn_ctrl.draw_line(c + dir * 5.6, c + dir * 8.4, col, 2.1, true)
 
 
 func _build_minimap() -> void:
@@ -795,75 +780,9 @@ func _build_debug_panel() -> void:
 	)
 	vp_row.add_child(b_home)
 
-	var chk_row := HBoxContainer.new()
-	chk_row.add_theme_constant_override("separation", 8)
-	v.add_child(chk_row)
-	_dbg_gi_chk = CheckBox.new()
-	_dbg_gi_chk.text = "VoxelGI"
-	_dbg_gi_chk.focus_mode = Control.FOCUS_NONE
-	_dbg_gi_chk.add_theme_font_size_override("font_size", 12)
-	_dbg_gi_chk.toggled.connect(func(on: bool) -> void:
-		if not _ui_sync_guard and weather != null:
-			weather.set_voxel_gi_enabled(on)
-	)
-	chk_row.add_child(_dbg_gi_chk)
-
-	_dbg_ssao_chk = CheckBox.new()
-	_dbg_ssao_chk.text = "SSAO"
-	_dbg_ssao_chk.focus_mode = Control.FOCUS_NONE
-	_dbg_ssao_chk.add_theme_font_size_override("font_size", 12)
-	_dbg_ssao_chk.toggled.connect(func(on: bool) -> void:
-		if not _ui_sync_guard and weather != null:
-			weather.set_ssao_enabled(on)
-	)
-	chk_row.add_child(_dbg_ssao_chk)
-
-	_dbg_ssil_chk = CheckBox.new()
-	_dbg_ssil_chk.text = "SSIL"
-	_dbg_ssil_chk.focus_mode = Control.FOCUS_NONE
-	_dbg_ssil_chk.add_theme_font_size_override("font_size", 12)
-	_dbg_ssil_chk.toggled.connect(func(on: bool) -> void:
-		if not _ui_sync_guard and weather != null:
-			weather.set_ssil_enabled(on)
-	)
-	chk_row.add_child(_dbg_ssil_chk)
-
-	_dbg_bloom_chk = CheckBox.new()
-	_dbg_bloom_chk.text = "Bloom"
-	_dbg_bloom_chk.focus_mode = Control.FOCUS_NONE
-	_dbg_bloom_chk.add_theme_font_size_override("font_size", 12)
-	_dbg_bloom_chk.toggled.connect(func(on: bool) -> void:
-		if not _ui_sync_guard and weather != null:
-			weather.set_bloom_enabled(on)
-	)
-	chk_row.add_child(_dbg_bloom_chk)
-
 	var act_row := HBoxContainer.new()
 	act_row.add_theme_constant_override("separation", 6)
 	v.add_child(act_row)
-	var b_events := Button.new()
-	b_events.text = "场景事件"
-	b_events.focus_mode = Control.FOCUS_NONE
-	b_events.add_theme_font_size_override("font_size", 12)
-	b_events.pressed.connect(func() -> void:
-		if campus_world != null:
-			if player != null:
-				player.set_mouse_captured(false)
-			campus_world.set_active_modal(CampusWorld.ActiveModal.EVENTS)
-	)
-	act_row.add_child(b_events)
-	_dbg_pacing_btn = Button.new()
-	_dbg_pacing_btn.text = "步调: 无限制 (Off)"
-	_dbg_pacing_btn.focus_mode = Control.FOCUS_NONE
-	_dbg_pacing_btn.add_theme_font_size_override("font_size", 12)
-	_dbg_pacing_btn.tooltip_text = "切换帧步调 / VBlank 整除锁定以消除 180Hz 非整除拍频抖动"
-	_dbg_pacing_btn.pressed.connect(func() -> void:
-		if player != null:
-			var lbl := player.cycle_frame_pacing()
-			_dbg_pacing_btn.text = lbl
-			player.show_toast(lbl)
-	)
-	act_row.add_child(_dbg_pacing_btn)
 	var b_hide := Button.new()
 	b_hide.text = "隐藏界面 (H)"
 	b_hide.focus_mode = Control.FOCUS_NONE
@@ -931,6 +850,41 @@ func _build_modals() -> void:
 
 	call_deferred("_boot_3d_screen_previews")
 	_build_screen_3d_bar()
+
+	_settings_modal = SettingsModal.new()
+	_settings_modal.setup(
+		_font,
+		settings_manager,
+		player,
+		weather,
+		campus_world,
+		campus_loader,
+		planar_reflector,
+		self
+	)
+	_settings_modal.closed.connect(close_all_modals)
+	_root.add_child(_settings_modal)
+
+
+func _init_settings() -> void:
+	settings_manager.load_from_disk()
+	settings_manager.apply_to_scene(
+		get_viewport(),
+		weather,
+		campus_loader,
+		planar_reflector,
+		player,
+		self,
+		true
+	)
+
+
+func notify_voxel_gi_toggled(on: bool) -> void:
+	settings_manager.voxel_gi = on
+	settings_manager.quality_preset = settings_manager.detect_matching_preset()
+	settings_manager.save_to_disk()
+	if _settings_modal != null and _settings_modal.visible:
+		_settings_modal.sync_from_live_state()
 
 
 func _boot_3d_screen_previews() -> void:
@@ -1294,6 +1248,7 @@ func _build_help_modal() -> void:
 		["T / G", "轮换晴朗 / 落日 / 阵雨 / 雨夜 或 开关 VoxelGI"],
 		["R / H / ?", "返回状元桥 / 隐藏界面 / 打开本帮助"],
 		["F3 / F11", "开关调试信息窗口 / 切换全屏"],
+		["ESC / ,", "打开设置"],
 	]
 	for pair in ROWS:
 		var k_lbl := Label.new()
@@ -1561,7 +1516,8 @@ func toggle_active_screen_fullscreen() -> void:
 
 func is_modal_open() -> bool:
 	var screen_modal := campus_world != null and (campus_world.active_modal == CampusWorld.ActiveModal.SCREEN_601 or campus_world.active_modal == CampusWorld.ActiveModal.SCREEN_203)
-	return _map_modal.visible or _plan_modal.visible or _views_modal.visible or _help_modal.visible or _world_modal_wrap.visible or screen_modal
+	var settings_open := _settings_modal != null and _settings_modal.visible
+	return _map_modal.visible or _plan_modal.visible or _views_modal.visible or _help_modal.visible or _world_modal_wrap.visible or screen_modal or settings_open
 
 
 func open_modal(which: String) -> void:
@@ -1580,6 +1536,11 @@ func open_modal(which: String) -> void:
 			_views_modal.visible = true
 		"help":
 			_help_modal.visible = true
+		"settings":
+			if _settings_modal != null:
+				_settings_modal.open_modal()
+			if _settings_btn_ctrl != null:
+				_settings_btn_ctrl.queue_redraw()
 		"events":
 			if campus_world != null:
 				campus_world.set_active_modal(CampusWorld.ActiveModal.EVENTS)
@@ -1598,6 +1559,7 @@ func toggle_modal(which: String) -> void:
 		"plan": already_open = _plan_modal.visible
 		"views": already_open = _views_modal.visible
 		"help": already_open = _help_modal.visible
+		"settings": already_open = _settings_modal != null and _settings_modal.visible
 	if already_open:
 		close_all_modals()
 	else:
@@ -1618,6 +1580,10 @@ func close_all_modals() -> void:
 		_views_modal.visible = false
 	if _help_modal != null:
 		_help_modal.visible = false
+	if _settings_modal != null:
+		_settings_modal.visible = false
+	if _settings_btn_ctrl != null:
+		_settings_btn_ctrl.queue_redraw()
 	_release_active_screen()
 	if campus_world != null and campus_world.active_modal != CampusWorld.ActiveModal.NONE:
 		campus_world.set_active_modal(CampusWorld.ActiveModal.NONE)
@@ -1635,12 +1601,12 @@ func set_debug_visible(on: bool) -> void:
 	_debug_visible = on
 	if _debug_panel != null:
 		_debug_panel.visible = on
-	if _dbg_btn_ctrl != null:
-		_dbg_btn_ctrl.queue_redraw()
 
 
 func toggle_debug() -> void:
 	set_debug_visible(not _debug_visible)
+	settings_manager.show_debug_overlay = _debug_visible
+	settings_manager.save_to_disk()
 
 
 func _process(delta: float) -> void:
@@ -1700,10 +1666,6 @@ func _process(delta: float) -> void:
 			_last_weather_idx = weather.current_weather
 			_weather_label.text = weather.weather_label()
 			_weather_icon_ctrl.queue_redraw()
-		var gi_st: int = 1 if weather.is_voxel_gi_enabled() else 0
-		if gi_st != _last_gi_bool:
-			_last_gi_bool = gi_st
-			_gi_btn_ctrl.queue_redraw()
 	var fly_st: int = 1 if bool(player.avatar["fly_mode"]) else 0
 	if fly_st != _last_fly_bool:
 		_last_fly_bool = fly_st
@@ -1780,11 +1742,3 @@ func _process(delta: float) -> void:
 			_dbg_vp_label.text = "机位 [%d/%d]: %s" % [cur + 1, views.size(), str(views[cur]["name"])]
 		else:
 			_dbg_vp_label.text = "机位: -"
-
-		_ui_sync_guard = true
-		if weather != null:
-			_dbg_gi_chk.button_pressed = weather.is_voxel_gi_enabled()
-			_dbg_ssao_chk.button_pressed = weather.is_ssao_enabled()
-			_dbg_ssil_chk.button_pressed = weather.is_ssil_enabled()
-			_dbg_bloom_chk.button_pressed = weather.is_bloom_enabled()
-		_ui_sync_guard = false

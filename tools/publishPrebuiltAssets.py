@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Pack and publish versioned offline prebuilt assets to a GitHub Release.
 
-Stores heavy/non-reproducible binary assets (Poly Haven CC0 trees, VoxelGI core,
-AI model weights) as immutable versioned attachments on a dedicated prerelease
-tag (default: `godot-assets`), keeping them completely out of Git history.
+Stores heavy/non-reproducible binary assets (VoxelGI core, AI model weights) as
+immutable versioned attachments on a dedicated prerelease tag (default:
+`godot-assets`), keeping them completely out of Git history.
 
 Usage:
-  python3 tools/publishPrebuiltAssets.py [--pack all|cc0-trees|gi-and-ai] [--version vN] [--dry-run]
+  python3 tools/publishPrebuiltAssets.py [--pack all|gi-and-ai] [--version vN] [--dry-run]
 """
 import argparse
 import hashlib
@@ -22,11 +22,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = REPO_ROOT / "tools" / "prebuilt_assets.json"
 
 PACK_DEFS: dict[str, list[str]] = {
-    "cc0-trees": [
-        ".cache/cc0_trees/cc0_trees_meta.json",
-        ".cache/cc0_trees/cc0_trees_verts.bin",
-        ".cache/cc0_trees/cc0_trees_indices.bin",
-    ],
     "gi-and-ai": [
         "godot/assets/gi/voxelgi_core.res",
         "godot/assets/models/douzero_wp_fp16.bin",
@@ -82,7 +77,7 @@ def ensure_release(repo: str, tag: str, target: str) -> None:
             "--title",
             "Godot Prebuilt Offline Assets",
             "--notes",
-            "Versioned offline prebuilt assets (CC0 trees, VoxelGI, AI models) consumed by Godot Release CI. "
+            "Versioned offline prebuilt assets (VoxelGI, AI models) consumed by Godot Release CI. "
             "Stored as Release attachments (never committed to Git).",
         ],
         check=True,

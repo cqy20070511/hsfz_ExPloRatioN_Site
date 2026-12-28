@@ -24,9 +24,21 @@ var _indoor_anchor_pos := PackedVector3Array()
 var _indoor_anchor_energy := PackedFloat32Array()
 var _indoor_anchor_range := PackedFloat32Array()
 var _indoor_lamp_scale: float = 0.14
+var _indoor_pool_limit: int = INDOOR_POOL_SIZE
 var _last_indoor_cam_pos := Vector3(1e9, 1e9, 1e9)
 var _indoor_pool_dirty: bool = true
 var _last_rain_lamp_pos := Vector3(1e9, 1e9, 1e9)
+var _rain_quality: int = 2
+var _rain_far_enabled: bool = true
+var _rain_lamp_limit: int = 12
+var _rain_ripple_layers: int = 4
+var _water_reflection_quality: int = 2
+var _water_bake_res: int = WATER_CUBE_RES
+var _water_bake_msaa: Viewport.MSAA = Viewport.MSAA_2X
+var _water_bake_far: float = 420.0
+var _water_bake_staggered: bool = false
+var _water_ssr_steps: int = 10
+var _water_ssr_max_dist: float = 28.0
 var _vgi_core: VoxelGI
 var _pond_cubes: Array[Cubemap] = [null, null, null, null]
 var _jinde_cubes: Array[Cubemap] = [null, null, null, null]
@@ -346,17 +358,39 @@ func _setup_sun() -> void:
 	if sun_light == null:
 		return
 	sun_light.shadow_enabled = true
-	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 175.0
-	sun_light.directional_shadow_split_1 = 0.075
-	sun_light.directional_shadow_split_2 = 0.21
-	sun_light.directional_shadow_split_3 = 0.48
-	sun_light.directional_shadow_fade_start = 0.86
 	sun_light.directional_shadow_blend_splits = false
 	sun_light.directional_shadow_pancake_size = 20.0
 	sun_light.shadow_bias = 0.072
 	sun_light.shadow_normal_bias = 1.55
 	sun_light.shadow_blur = 0.85
+	set_shadow_quality(2)
+
+
+func set_shadow_quality(level: int) -> void:
+	if sun_light == null:
+		return
+	match clampi(level, 0, 3):
+		0:
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+			sun_light.directional_shadow_max_distance = 75.0
+			sun_light.directional_shadow_fade_start = 0.80
+		1:
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun_light.directional_shadow_max_distance = 95.0
+			sun_light.directional_shadow_split_1 = 0.22
+			sun_light.directional_shadow_fade_start = 0.82
+		2:
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun_light.directional_shadow_max_distance = 125.0
+			sun_light.directional_shadow_split_1 = 0.20
+			sun_light.directional_shadow_fade_start = 0.85
+		_:
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			sun_light.directional_shadow_max_distance = 175.0
+			sun_light.directional_shadow_split_1 = 0.075
+			sun_light.directional_shadow_split_2 = 0.21
+			sun_light.directional_shadow_split_3 = 0.48
+			sun_light.directional_shadow_fade_start = 0.86
 
 
 func _setup_rain_particles() -> void:
@@ -487,8 +521,8 @@ func _setup_night_campus_lights() -> void:
 		[Vector3(-51.36, 5.45, 27.0), Color(1.0, 0.88, 0.68), 1.80, 24.0, 0.40],
 		[Vector3(-51.36, 5.45, 41.0), Color(1.0, 0.88, 0.68), 1.80, 24.0, 0.40],
 		[Vector3(-84.0, 4.8, 30.0), Color(1.0, 0.90, 0.72), 2.2, 22.0, 0.45],
-		[Vector3(-84.0, 8.2, -35.0), Color(1.0, 0.95, 0.85), 3.4, 34.0, 0.45],
-		[Vector3(-84.0, 21.0, -35.0), Color(1.0, 0.92, 0.78), 3.8, 36.0, 0.45],
+		[Vector3(-84.0, 8.2, -35.0), Color(1.0, 0.95, 0.85), 3.4, 34.0, 0.45, true],
+		[Vector3(-84.0, 21.0, -35.0), Color(1.0, 0.92, 0.78), 3.8, 36.0, 0.45, true],
 		# East Road Poles, Gallery, Alumni Garden Lanterns & Canteen
 		[Vector3(51.36, 5.45, -15.0), Color(1.0, 0.88, 0.68), 1.75, 22.0, 0.40],
 		[Vector3(51.36, 5.45, 13.0), Color(1.0, 0.88, 0.68), 1.75, 22.0, 0.40],
@@ -497,18 +531,22 @@ func _setup_night_campus_lights() -> void:
 		[Vector3(85.65, 5.45, 27.19), Color(1.0, 0.88, 0.70), 1.55, 22.0, 0.40],
 		[Vector3(78.88, 5.45, 41.19), Color(1.0, 0.88, 0.70), 1.55, 22.0, 0.40],
 		[Vector3(102.0, 5.0, -78.0), Color(1.0, 0.89, 0.72), 2.4, 24.0, 0.45],
-		[Vector3(118.0, 3.3, -88.0), Color(1.0, 0.96, 0.86), 2.6, 26.0, 0.40],
+		[Vector3(118.0, 3.3, -88.0), Color(1.0, 0.96, 0.86), 2.6, 26.0, 0.40, true],
 	]
-	for spec in positions:
+	for spec_var in positions:
+		var spec: Array = spec_var
+		var is_indoor: bool = spec.size() > 5 and bool(spec[5])
 		var omni := OmniLight3D.new()
 		omni.position = spec[0]
 		omni.light_color = spec[1]
 		omni.light_energy = 0.0
-		omni.omni_range = spec[3]
+		omni.omni_range = float(spec[3])
 		omni.omni_attenuation = 1.35
 		omni.light_specular = float(spec[4])
 		omni.shadow_enabled = false
-		omni.set_meta("base_energy", spec[2])
+		omni.set_meta("base_energy", float(spec[2]))
+		omni.set_meta("base_range", float(spec[3]))
+		omni.set_meta("is_indoor", is_indoor)
 		add_child(omni)
 		_night_lamps.append(omni)
 
@@ -669,11 +707,17 @@ func _update_indoor_luminaire_pool(force: bool = false) -> void:
 	_last_indoor_cam_pos = cam_pos
 	_indoor_pool_dirty = false
 
+	var active_limit: int = clampi(_indoor_pool_limit, 0, INDOOR_POOL_SIZE)
+	if active_limit == 0:
+		for omni in _indoor_pool:
+			omni.visible = false
+		return
+
 	var max_d2: float = INDOOR_POOL_MAX_DIST * INDOOR_POOL_MAX_DIST
 	var top_idx: Array[int] = []
 	var top_d2: Array[float] = []
-	top_idx.resize(INDOOR_POOL_SIZE)
-	top_d2.resize(INDOOR_POOL_SIZE)
+	top_idx.resize(active_limit)
+	top_d2.resize(active_limit)
 	var picked: int = 0
 
 	var anchor_count: int = _indoor_anchor_pos.size()
@@ -685,7 +729,7 @@ func _update_indoor_luminaire_pool(force: bool = false) -> void:
 		var d2: float = dx * dx + dy * dy + dz * dz
 		if d2 > max_d2:
 			continue
-		if picked < INDOOR_POOL_SIZE:
+		if picked < active_limit:
 			var ins: int = picked
 			while ins > 0 and d2 < top_d2[ins - 1]:
 				top_idx[ins] = top_idx[ins - 1]
@@ -694,8 +738,8 @@ func _update_indoor_luminaire_pool(force: bool = false) -> void:
 			top_idx[ins] = i
 			top_d2[ins] = d2
 			picked += 1
-		elif d2 < top_d2[INDOOR_POOL_SIZE - 1]:
-			var ins2: int = INDOOR_POOL_SIZE - 1
+		elif d2 < top_d2[active_limit - 1]:
+			var ins2: int = active_limit - 1
 			while ins2 > 0 and d2 < top_d2[ins2 - 1]:
 				top_idx[ins2] = top_idx[ins2 - 1]
 				top_d2[ins2] = top_d2[ins2 - 1]
@@ -811,20 +855,22 @@ func apply_weather(mode: int) -> void:
 			night = 1.0
 			rain = 0.88
 			sun_dir = Vector3(-0.35, 0.50, -0.60).normalized()
-			sun_col = Color(0.36, 0.46, 0.72)
-			sun_energy = 0.05
+			sun_col = Color(0.30, 0.40, 0.68)
+			sun_energy = 0.04
 			exposure = 0.96
 			fog_density = 0.0030
-			fog_col = Color(0.11, 0.14, 0.21)
+			fog_col = Color(0.024, 0.032, 0.052)
 			cloud_cov = 0.72
 			cloud_dens = 1.25
 			lamp_scale = 0.88
-			vgi_energy = 0.96
-			indoor_lamp_scale = 1.12
-			ambient_energy = 0.32
-			ae_scale = 0.165
+			vgi_energy = 0.68
+			indoor_lamp_scale = 1.32
+			ambient_energy = 0.10
+			ae_scale = 0.145
 			ae_min = 60.0
-			ae_max = 148.0
+			ae_max = 74.0
+
+	var night_dark: float = clampf((night - 0.3) / 0.7, 0.0, 1.0)
 
 	_aim_sun_toward(sun_dir)
 	if sun_light != null:
@@ -846,7 +892,8 @@ func apply_weather(mode: int) -> void:
 		_env.tonemap_exposure = exposure
 		_env.fog_density = fog_density
 		_env.fog_light_color = fog_col
-		_env.ambient_light_sky_contribution = lerpf(0.92, 0.85, night)
+		_env.fog_aerial_perspective = lerpf(0.72, 0.42, night_dark)
+		_env.ambient_light_sky_contribution = lerpf(0.92, 0.95, night_dark)
 		_env.ambient_light_energy = ambient_energy
 		_env.glow_intensity = lerpf(0.40, 0.26, night)
 		_env.glow_bloom = lerpf(0.10, 0.05, night)
@@ -858,7 +905,7 @@ func apply_weather(mode: int) -> void:
 		_cam_attrs.auto_exposure_max_sensitivity = ae_max
 	if _reflect_env != null:
 		_reflect_env.tonemap_exposure = exposure
-		_reflect_env.ambient_light_sky_contribution = lerpf(0.92, 0.85, night)
+		_reflect_env.ambient_light_sky_contribution = lerpf(0.92, 0.95, night_dark)
 		_reflect_env.ambient_light_energy = ambient_energy
 
 	var is_raining := rain > 0.3 and not _wbake_active
@@ -867,7 +914,7 @@ func apply_weather(mode: int) -> void:
 	if _rain_particles != null:
 		_rain_particles.emitting = is_raining
 	if _rain_far_particles != null:
-		_rain_far_particles.emitting = is_raining
+		_rain_far_particles.emitting = is_raining and _rain_far_enabled
 	for rm in [_rain_mat, _rain_far_mat]:
 		if rm != null:
 			rm.set_shader_parameter("u_night", night)
@@ -879,7 +926,20 @@ func apply_weather(mode: int) -> void:
 		omni.visible = lamps_on
 		if lamps_on:
 			var base_e: float = float(omni.get_meta("base_energy", 2.0))
-			omni.light_energy = base_e * lamp_scale
+			var base_r: float = float(omni.get_meta("base_range", 20.0))
+			var is_in: bool = bool(omni.get_meta("is_indoor", false))
+			if is_in:
+				omni.light_energy = base_e * lamp_scale
+				omni.omni_range = base_r
+				omni.omni_attenuation = 1.35
+			else:
+				omni.light_energy = base_e * lamp_scale * lerpf(1.0, 0.55, night_dark)
+				omni.omni_range = base_r * lerpf(1.0, 0.78, night_dark)
+				omni.omni_attenuation = lerpf(1.35, 2.05, night_dark)
+
+	var indoor_atten: float = lerpf(1.15, 1.40, night_dark)
+	for omni in _indoor_pool:
+		omni.omni_attenuation = indoor_atten
 
 	if campus_loader != null:
 		_apply_water_params(campus_loader.water_material, _pond_cubes[current_weather], rain, night)
@@ -893,12 +953,23 @@ func apply_weather(mode: int) -> void:
 		for cm in campus_loader.curtain_materials:
 			cm.set_shader_parameter("u_night", night)
 			cm.set_shader_parameter("u_rain", rain)
+		var tree_wind: float = 0.35 if current_weather == 0 else (0.55 if current_weather == 1 else (1.10 if current_weather == 2 else 1.25))
+		var tree_rough: float = lerpf(1.0, 0.72, rain)
+		var tree_bl: float = lerpf(1.0, 0.35, night) * lerpf(1.0, 0.55, rain)
+		for fm in campus_loader.foliage_materials:
+			fm.set_shader_parameter("u_wind", tree_wind)
+			fm.set_shader_parameter("u_roughness_scale", tree_rough)
+			fm.set_shader_parameter("u_backlight_gain", tree_bl)
 		var boost := lerpf(1.18, 1.24, night)
 		for lm in campus_loader.light_materials:
 			lm.albedo_color = Color(boost, boost, boost, 1.0)
 		var scr_gain := lerpf(1.0, 0.80, night)
 		for sm in campus_loader.screen_materials:
 			sm.albedo_color = Color(scr_gain, scr_gain, scr_gain, 1.0)
+		for rp in campus_loader.reflection_probes:
+			var base_i: float = float(rp.get_meta("base_intensity", 1.0))
+			var is_out: bool = bool(rp.get_meta("is_outdoor", false))
+			rp.intensity = base_i * (lerpf(1.0, 0.45, night_dark) if is_out else 1.0)
 		if not _probes_initialized or current_weather != prev_weather:
 			_probes_initialized = true
 			if not _wbake_active:
@@ -917,7 +988,16 @@ func _update_rain_lamps(force: bool = false) -> void:
 	if not force and cam_pos.distance_squared_to(_last_rain_lamp_pos) <= 9.0:
 		return
 	_last_rain_lamp_pos = cam_pos
-	var lamp_cnt: int = mini(_night_lamps.size(), 12)
+	var lamp_cnt: int = mini(_night_lamps.size(), _rain_lamp_limit)
+	if lamp_cnt <= 0:
+		var zero_arr: Array[Vector4] = []
+		for _s in 12:
+			zero_arr.append(Vector4(0.0, 0.0, 0.0, 1.0))
+		for rm in [_rain_mat, _rain_far_mat]:
+			if rm != null:
+				rm.set_shader_parameter("u_lamp_pos", zero_arr)
+				rm.set_shader_parameter("u_lamp_count", 0)
+		return
 	var picked_idx: Array[int] = []
 	var picked_d2: Array[float] = []
 	picked_idx.resize(lamp_cnt)
@@ -962,9 +1042,118 @@ func _apply_water_params(mat: ShaderMaterial, cube: Cubemap, rain: float, night:
 		return
 	mat.set_shader_parameter("u_rain", rain)
 	mat.set_shader_parameter("u_night", night)
+	mat.set_shader_parameter("u_rain_ripple_layers", _rain_ripple_layers)
+	mat.set_shader_parameter("u_ssr_steps", _water_ssr_steps)
+	mat.set_shader_parameter("u_ssr_max_dist", _water_ssr_max_dist)
 	mat.set_shader_parameter("u_has_cube", cube != null)
 	if cube != null:
 		mat.set_shader_parameter("u_env_cube", cube)
+
+
+func set_cloud_steps(steps: int) -> void:
+	if _sky_mat != null:
+		_sky_mat.set_shader_parameter("u_cloud_steps", clampi(steps, 0, 16))
+
+
+func set_indoor_light_limit(limit: int) -> void:
+	_indoor_pool_limit = clampi(limit, 0, INDOOR_POOL_SIZE)
+	_indoor_pool_dirty = true
+	_update_indoor_luminaire_pool(true)
+
+
+func set_rain_quality(level: int) -> void:
+	_rain_quality = clampi(level, 0, 2)
+	if _rain_quality == 0:
+		if _rain_shelter != null:
+			_rain_shelter.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_512
+		if _rain_particles != null:
+			_rain_particles.amount_ratio = 0.35
+		if _rain_mat != null:
+			_rain_mat.set_shader_parameter("u_drop_width", 0.0085 * 1.15)
+		_rain_far_enabled = false
+		_rain_lamp_limit = 0
+		_rain_ripple_layers = 1
+	elif _rain_quality == 1:
+		if _rain_shelter != null:
+			_rain_shelter.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_512
+		if _rain_particles != null:
+			_rain_particles.amount_ratio = 0.65
+		if _rain_mat != null:
+			_rain_mat.set_shader_parameter("u_drop_width", 0.0085)
+		_rain_far_enabled = true
+		if _rain_far_particles != null:
+			_rain_far_particles.amount_ratio = 0.50
+		_rain_lamp_limit = 4
+		_rain_ripple_layers = 2
+	else:
+		if _rain_shelter != null:
+			_rain_shelter.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_1024
+		if _rain_particles != null:
+			_rain_particles.amount_ratio = 1.0
+		if _rain_mat != null:
+			_rain_mat.set_shader_parameter("u_drop_width", 0.0085)
+		_rain_far_enabled = true
+		if _rain_far_particles != null:
+			_rain_far_particles.amount_ratio = 1.0
+		_rain_lamp_limit = 12
+		_rain_ripple_layers = 4
+	var is_raining: bool = (current_weather == 2 or current_weather == 3) and not _wbake_active
+	if _rain_far_particles != null:
+		_rain_far_particles.emitting = is_raining and _rain_far_enabled
+	_update_rain_lamps(true)
+	if campus_loader != null:
+		if campus_loader.water_material != null:
+			campus_loader.water_material.set_shader_parameter("u_rain_ripple_layers", _rain_ripple_layers)
+		if campus_loader.jinde_water_material != null:
+			campus_loader.jinde_water_material.set_shader_parameter("u_rain_ripple_layers", _rain_ripple_layers)
+
+
+func set_water_reflection_quality(level: int) -> void:
+	_water_reflection_quality = clampi(level, 0, 2)
+	var old_res: int = _water_bake_res
+	var old_msaa: Viewport.MSAA = _water_bake_msaa
+	if _water_reflection_quality == 0:
+		_water_bake_res = 256
+		_water_bake_msaa = Viewport.MSAA_DISABLED
+		_water_bake_far = 200.0
+		_water_bake_staggered = true
+		_water_ssr_steps = 0
+		_water_ssr_max_dist = 0.0
+		if campus_loader != null:
+			campus_loader.set_water_low_shader(true)
+	elif _water_reflection_quality == 1:
+		_water_bake_res = 256
+		_water_bake_msaa = Viewport.MSAA_DISABLED
+		_water_bake_far = 300.0
+		_water_bake_staggered = true
+		_water_ssr_steps = 10
+		_water_ssr_max_dist = 28.0
+		if campus_loader != null:
+			campus_loader.set_water_low_shader(false)
+	else:
+		_water_bake_res = WATER_CUBE_RES
+		_water_bake_msaa = Viewport.MSAA_2X
+		_water_bake_far = 420.0
+		_water_bake_staggered = false
+		_water_ssr_steps = 16
+		_water_ssr_max_dist = 45.0
+		if campus_loader != null:
+			campus_loader.set_water_low_shader(false)
+
+	var rain: float = 0.92 if current_weather == 2 else (0.88 if current_weather == 3 else 0.0)
+	var night: float = 0.14 if current_weather == 1 else (0.12 if current_weather == 2 else (1.0 if current_weather == 3 else 0.0))
+	var need_rebake: bool = (_water_bake_res != old_res) or (_water_bake_msaa != old_msaa)
+	if need_rebake:
+		_cleanup_runtime_water_bake()
+		for i in range(_pond_cubes.size()):
+			_pond_cubes[i] = null
+		for i in range(_jinde_cubes.size()):
+			_jinde_cubes[i] = null
+	if campus_loader != null:
+		_apply_water_params(campus_loader.water_material, _pond_cubes[current_weather], rain, night)
+		_apply_water_params(campus_loader.jinde_water_material, _jinde_cubes[current_weather], rain, night)
+	if need_rebake and DisplayServer.get_name() != "headless" and not _wbake_active:
+		_start_runtime_water_bake(current_weather)
 
 
 func load_water_cubemaps() -> void:
@@ -1172,10 +1361,10 @@ func _make_water_bake_env() -> Environment:
 func _make_water_bake_vp(vp_name: String, env: Environment) -> SubViewport:
 	var vp := SubViewport.new()
 	vp.name = vp_name
-	vp.size = Vector2i(WATER_CUBE_RES, WATER_CUBE_RES)
+	vp.size = Vector2i(_water_bake_res, _water_bake_res)
 	vp.use_hdr_2d = true
 	vp.own_world_3d = false
-	vp.msaa_3d = Viewport.MSAA_2X
+	vp.msaa_3d = _water_bake_msaa
 	vp.positional_shadow_atlas_size = 0
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(vp)
@@ -1183,7 +1372,7 @@ func _make_water_bake_vp(vp_name: String, env: Environment) -> SubViewport:
 	cam.current = true
 	cam.fov = 90.0
 	cam.near = 0.18
-	cam.far = 420.0
+	cam.far = _water_bake_far
 	cam.cull_mask = 1 | 4 | 8 | 16
 	cam.environment = env
 	vp.add_child(cam)
@@ -1219,6 +1408,12 @@ func _start_runtime_water_bake(w: int) -> void:
 		_rt_wbake_cam_jinde = _rt_wbake_vp_jinde.get_child(0) as Camera3D
 	_aim_cube_cam(_rt_wbake_cam_pond, WATER_POND_PROBE, 0)
 	_aim_cube_cam(_rt_wbake_cam_jinde, WATER_JINDE_PROBE, 0)
+	if _water_bake_staggered:
+		_rt_wbake_vp_pond.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		_rt_wbake_vp_jinde.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	else:
+		_rt_wbake_vp_pond.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		_rt_wbake_vp_jinde.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_rt_wbake_active = true
 
 
@@ -1241,13 +1436,31 @@ func _step_runtime_water_bake() -> void:
 		img.generate_mipmaps()
 		return img
 
-	_rt_wbake_imgs_pond.append(grab_face.call(_rt_wbake_vp_pond))
-	_rt_wbake_imgs_jinde.append(grab_face.call(_rt_wbake_vp_jinde))
-	_rt_wbake_face += 1
-	if _rt_wbake_face < 6:
-		_aim_cube_cam(_rt_wbake_cam_pond, WATER_POND_PROBE, _rt_wbake_face)
-		_aim_cube_cam(_rt_wbake_cam_jinde, WATER_JINDE_PROBE, _rt_wbake_face)
-		return
+	if _water_bake_staggered:
+		if _rt_wbake_face < 6:
+			_rt_wbake_imgs_pond.append(grab_face.call(_rt_wbake_vp_pond))
+			_rt_wbake_face += 1
+			if _rt_wbake_face < 6:
+				_aim_cube_cam(_rt_wbake_cam_pond, WATER_POND_PROBE, _rt_wbake_face)
+			else:
+				_rt_wbake_vp_pond.render_target_update_mode = SubViewport.UPDATE_DISABLED
+				_rt_wbake_vp_jinde.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+				_aim_cube_cam(_rt_wbake_cam_jinde, WATER_JINDE_PROBE, 0)
+			return
+		elif _rt_wbake_face < 12:
+			_rt_wbake_imgs_jinde.append(grab_face.call(_rt_wbake_vp_jinde))
+			_rt_wbake_face += 1
+			if _rt_wbake_face < 12:
+				_aim_cube_cam(_rt_wbake_cam_jinde, WATER_JINDE_PROBE, _rt_wbake_face - 6)
+				return
+	else:
+		_rt_wbake_imgs_pond.append(grab_face.call(_rt_wbake_vp_pond))
+		_rt_wbake_imgs_jinde.append(grab_face.call(_rt_wbake_vp_jinde))
+		_rt_wbake_face += 1
+		if _rt_wbake_face < 6:
+			_aim_cube_cam(_rt_wbake_cam_pond, WATER_POND_PROBE, _rt_wbake_face)
+			_aim_cube_cam(_rt_wbake_cam_jinde, WATER_JINDE_PROBE, _rt_wbake_face)
+			return
 
 	var w := _rt_wbake_weather
 	var cm_p := Cubemap.new()
@@ -1256,13 +1469,14 @@ func _step_runtime_water_bake() -> void:
 	var cm_j := Cubemap.new()
 	if cm_j.create_from_images(_rt_wbake_imgs_jinde) == OK:
 		_jinde_cubes[w] = cm_j
+	var baked_res: int = _water_bake_res
 	_cleanup_runtime_water_bake()
 	if w == current_weather and campus_loader != null:
 		var rain := 1.0 if (w == 2 or w == 3) else 0.0
 		var night := 1.0 if w == 3 else 0.0
 		_apply_water_params(campus_loader.water_material, _pond_cubes[w], rain, night)
 		_apply_water_params(campus_loader.jinde_water_material, _jinde_cubes[w], rain, night)
-	print("[WeatherAtmosphere] Runtime-baked lossless HDR water cubemaps for weather=%d" % w)
+	print("[WeatherAtmosphere] Runtime-baked lossless HDR water cubemaps (%dx%d) for weather=%d" % [baked_res, baked_res, w])
 
 
 func _cleanup_runtime_water_bake() -> void:

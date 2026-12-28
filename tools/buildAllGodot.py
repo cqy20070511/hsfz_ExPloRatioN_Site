@@ -14,6 +14,7 @@ Usage:
   python3 tools/buildAllGodot.py [--test] [--skip-trees] [--skip-export] ...
 """
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -27,11 +28,11 @@ CC0_META = REPO_ROOT / ".cache" / "cc0_trees" / "cc0_trees_meta.json"
 DOUZERO_BIN = REPO_ROOT / "godot" / "assets" / "models" / "douzero_wp_fp16.bin"
 
 
-def run_step(label: str, cmd: list[str], cwd: Path = REPO_ROOT) -> None:
+def run_step(label: str, cmd: list[str], cwd: Path = REPO_ROOT, env: dict[str, str] | None = None) -> None:
     print(f"\n[buildAllGodot] === {label} ===", flush=True)
     print(f"[buildAllGodot] $ {' '.join(cmd)}", flush=True)
     t0 = time.time()
-    result = subprocess.run(cmd, cwd=str(cwd))
+    result = subprocess.run(cmd, cwd=str(cwd), env=env)
     if result.returncode != 0:
         raise SystemExit(f"[buildAllGodot] FAILED ({result.returncode}): {label}")
     print(f"[buildAllGodot] OK ({time.time() - t0:.2f} s): {label}", flush=True)
@@ -41,6 +42,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build and import Godot 4.7 campus assets.")
     parser.add_argument("--force", action="store_true", help="Force texture/asset rebuild in buildGodotAssets.py")
     parser.add_argument("--skip-trees", action="store_true", help="Skip Poly Haven CC0 tree download/prep")
+    parser.add_argument("--use-cc0-trees", action="store_true", help="Use Poly Haven CC0 scanned trees instead of procedural Web v8 trees")
     parser.add_argument("--force-trees", action="store_true", help="Force CC0 tree rebuild even if cached")
     parser.add_argument("--skip-export", action="store_true", help="Skip headless Chrome export (exportCpp.cjs)")
     parser.add_argument("--skip-douzero", action="store_true", help="Skip DouZero FP16 weight download/conversion")
@@ -54,13 +56,14 @@ def main() -> None:
     t_start = time.time()
     py = sys.executable
 
-    if not args.skip_trees and (args.force_trees or not CC0_META.exists()):
+    if (args.use_cc0_trees or args.force_trees) and not args.skip_trees and (args.force_trees or not CC0_META.exists()):
         run_step("Prepare CC0 3D trees", [py, str(TOOLS_DIR / "prepareCc0Trees.py")])
     else:
-        print("[buildAllGodot] Skip: CC0 3D trees (cached or --skip-trees)", flush=True)
+        print("[buildAllGodot] Skip: CC0 3D trees (procedural default, cached, or --skip-trees)", flush=True)
 
     if not args.skip_export:
-        run_step("Export parametric campus (exportCpp.cjs)", ["node", str(WORK_DIR / "v8" / "exportCpp.cjs")])
+        export_env = {**os.environ, "USE_CC0_TREES": "1"} if args.use_cc0_trees else None
+        run_step("Export parametric campus (exportCpp.cjs)", ["node", str(WORK_DIR / "v8" / "exportCpp.cjs")], env=export_env)
     else:
         print("[buildAllGodot] Skip: exportCpp.cjs (--skip-export)", flush=True)
 

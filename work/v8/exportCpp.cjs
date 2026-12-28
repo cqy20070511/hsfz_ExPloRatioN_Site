@@ -66,7 +66,8 @@ function findChrome() {
     await pg.addScriptTag({ content: script })
     const cc0Dir = path.resolve(__dirname, '..', '..', '.cache', 'cc0_trees')
     const cc0MetaPath = path.join(cc0Dir, 'cc0_trees_meta.json')
-    const hasCc0Trees = fs.existsSync(cc0MetaPath) &&
+    const hasCc0Trees = process.env.USE_CC0_TREES === '1' &&
+                        fs.existsSync(cc0MetaPath) &&
                         fs.existsSync(path.join(cc0Dir, 'cc0_trees_verts.bin')) &&
                         fs.existsSync(path.join(cc0Dir, 'cc0_trees_indices.bin'))
     if (hasCc0Trees) {

@@ -47,8 +47,10 @@ fov = 64.0
 near = 0.12
 far = 1600.0
 
-[node name="CampusUi" type="CanvasLayer" parent="." node_paths=PackedStringArray("player", "weather", "campus_world")]
+[node name="CampusUi" type="CanvasLayer" parent="." node_paths=PackedStringArray("player", "weather", "campus_world", "planar_reflector", "campus_loader")]
 script = ExtResource("6_ui")
 player = NodePath("../PlayerController")
 weather = NodePath("../WeatherAtmosphere")
 campus_world = NodePath("../CampusWorld")
+planar_reflector = NodePath("../PlanarReflector")
+campus_loader = NodePath("../CampusLoader")

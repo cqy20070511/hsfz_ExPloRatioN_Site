@@ -12,6 +12,9 @@ uniform sampler2D u_depth_tex : hint_depth_texture, repeat_disable, filter_neare
 
 uniform float u_rain = 0.0;
 uniform float u_night = 0.0;
+uniform int u_rain_ripple_layers = 4;
+uniform int u_ssr_steps = 16;
+uniform float u_ssr_max_dist = 45.0;
 uniform vec3 u_deep_color : source_color = vec3(0.042, 0.095, 0.068);
 uniform vec3 u_shallow_color : source_color = vec3(0.115, 0.190, 0.132);
 
@@ -119,10 +122,18 @@ void fragment() {
 		float shelter = 1.0 - under_bridge;
 		if (shelter > 0.01) {
 			vec2 r_off = vec2(0.0);
-			r_off += rain_ring_layer(wp, t, 1.85, vec2(0.0, 0.0), 1.7, mat2(vec2(1.0, 0.0), vec2(0.0, 1.0))) * 0.17;
-			r_off += rain_ring_layer(wp, t, 2.95, vec2(7.3, -4.1), 19.3, mat2(vec2(0.819, 0.574), vec2(-0.574, 0.819))) * 0.14;
-			r_off += rain_ring_layer(wp, t, 4.35, vec2(-3.9, 11.2), 41.9, mat2(vec2(0.454, -0.891), vec2(0.891, 0.454))) * 0.11;
-			r_off += rain_ring_layer(wp, t, 6.10, vec2(13.1, 6.7), 73.5, mat2(vec2(-0.259, 0.966), vec2(-0.966, -0.259))) * (0.08 * (1.0 - smoothstep(0.025, 0.09, px_span)));
+			if (u_rain_ripple_layers >= 1) {
+				r_off += rain_ring_layer(wp, t, 1.85, vec2(0.0, 0.0), 1.7, mat2(vec2(1.0, 0.0), vec2(0.0, 1.0))) * 0.17;
+			}
+			if (u_rain_ripple_layers >= 2) {
+				r_off += rain_ring_layer(wp, t, 2.95, vec2(7.3, -4.1), 19.3, mat2(vec2(0.819, 0.574), vec2(-0.574, 0.819))) * 0.14;
+			}
+			if (u_rain_ripple_layers >= 3) {
+				r_off += rain_ring_layer(wp, t, 4.35, vec2(-3.9, 11.2), 41.9, mat2(vec2(0.454, -0.891), vec2(0.891, 0.454))) * 0.11;
+			}
+			if (u_rain_ripple_layers >= 4) {
+				r_off += rain_ring_layer(wp, t, 6.10, vec2(13.1, 6.7), 73.5, mat2(vec2(-0.259, 0.966), vec2(-0.966, -0.259))) * (0.08 * (1.0 - smoothstep(0.025, 0.09, px_span)));
+			}
 			w_norm = normalize(w_norm + vec3(r_off.x, 0.0, r_off.y) * u_rain * rain_fade * shelter);
 		}
 	}
@@ -167,7 +178,7 @@ void fragment() {
 
 	// Animated sunlight caustics across the pond bed, submerged walls & koi (attenuated under bridge)
 	float sun_vis = (1.0 - u_night) * (1.0 - u_rain * 0.85);
-	if (sun_vis > 0.02 && vert_depth > 0.02 && vert_depth < 2.5) {
+	if (sun_vis > 0.02 && view_dist < 36.0 && vert_depth > 0.02 && vert_depth < 2.5) {
 		float bridge_shadow = abs(under_wp.z) < 11.2 ? smoothstep(1.6, 2.6, abs(under_wp.x)) : 1.0;
 		float c_mask = sun_vis * bridge_shadow * smoothstep(0.02, 0.18, vert_depth) * exp(-vert_depth * 0.85);
 		float caus = caustic_pattern(under_wp.xz, t);
@@ -178,7 +189,7 @@ void fragment() {
 	// Beer-Lambert spectral absorption (green transmits deepest, blue absorbs faster like a natural garden pond)
 	vec3 transmit = exp(-ray_dist * vec3(1.18, 0.62, 0.96));
 	vec3 body_col = mix(u_shallow_color, u_deep_color, 1.0 - exp(-vert_depth * 1.15));
-	body_col *= mix(1.0, 0.18, u_night) * mix(1.0, 0.78, u_rain * 0.65);
+	body_col *= mix(1.0, 0.06, u_night) * mix(1.0, 0.78, u_rain * 0.65);
 	vec3 underwater_col = scene_under * transmit + body_col * (vec3(1.0) - transmit);
 
 	// 2. Offline-baked 4-weather 512x512 HDR Box-Projected Cubemap
@@ -196,7 +207,7 @@ void fragment() {
 	}
 
 	// 3. Refined 16-step Water-Only Mini-SSR (near-field bridge arch, balustrades & dynamic characters)
-	float ssr_dist_fade = 1.0 - smoothstep(34.0, 52.0, -VERTEX.z);
+	float ssr_dist_fade = 1.0 - smoothstep(u_ssr_max_dist * 0.65, u_ssr_max_dist, -VERTEX.z);
 	vec3 refl_col = cube_col;
 	if (ssr_dist_fade > 0.005) {
 		vec3 p0 = VERTEX;
@@ -207,6 +218,9 @@ void fragment() {
 			float t_prev = 0.05;
 			float t_curr = t_prev + dt;
 			for (int i = 0; i < 16; i++) {
+				if (i >= u_ssr_steps) {
+					break;
+				}
 				vec3 p_curr = p0 + r_vs * t_curr;
 				if (p_curr.z >= -0.14) {
 					break;
