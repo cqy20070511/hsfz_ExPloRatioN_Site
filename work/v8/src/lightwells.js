@@ -64,7 +64,7 @@ function perimeter(w,s,i,j){
     const A=to([end,1.04]),D=to(B)
     display(w,D,A,Y,turn<0)
   }else{
-    const D=to(B),E=to([end,B[1]]),R=to([end,edge])
+    const D=to(B),E=to([end,B[1]]),R=to([end,i===4?1.033:edge]),panes=i===4?5:6
     line(w,D,E,l=>w.wall(0,Y+1.89,0,l+.04,3.87,.18,ivory,0,'ceramic'))
     line(w,E,R,l=>{
       w.box(0,Y+.48,0,l,.96,.16,'#b6d8ea',0,'mosaic')
@@ -72,7 +72,7 @@ function perimeter(w,s,i,j){
       w.box(0,Y+1.96,0,l,2.04,.049,'#89b8c1',0,'glazing')
       w.hit(0,Y+1.875,0,l,3.75,.16)
       for(let z of [1,2.53,2.99])w.box(0,Y+z,0,l,.058,.108,'#413834')
-      for(let r=0;r<=6;r++)w.box(l*(r/6-.5),Y+2,0,.065,2.08,.124,'#493e34')
+      for(let r=0;r<=panes;r++)w.box(l*(r/panes-.5),Y+2,0,.065,2.08,.124,'#493e34')
     })
   }
   // Above the two individual door approaches only.

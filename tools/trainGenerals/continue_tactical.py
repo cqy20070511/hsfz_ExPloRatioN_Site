@@ -209,7 +209,7 @@ def main():
     parser.add_argument("--map-bank", type=int, default=4096)
     parser.add_argument("--eval-games", type=int, default=256)
     parser.add_argument("--final-eval-games", type=int, default=512)
-    parser.add_argument("--eval-interval-sec", type=float, default=600.0)
+    parser.add_argument("--eval-interval-sec", type=float, default=900.0)
     parser.add_argument("--ckpt-interval-sec", type=float, default=300.0)
     parser.add_argument("--gamma", type=float, default=0.997)
     parser.add_argument("--lr-start", type=float, default=4.5e-5)
@@ -524,7 +524,7 @@ def main():
     if phase == "5a" and distill_elapsed_prev < distill_sec and not stop_requested[0]:
         rem_d = distill_sec - distill_elapsed_prev
         print(f"[5A-DISTILL] Awakening half-split, lance-pooling & defense (remaining {rem_d/60:.2f}m, BN frozen)...", flush=True)
-        d_opt = torch.optim.AdamW(raw_model.parameters(), lr=3.5e-5, weight_decay=1e-4)
+        d_opt = torch.optim.AdamW(raw_model.parameters(), lr=2.5e-5, weight_decay=1e-4)
         set_ppo_train_mode(raw_model)  # Keep BN stats strictly frozen!
         std_env.reset_all()
         d_start = None
@@ -571,7 +571,7 @@ def main():
                 ce_all = F.cross_entropy(masked, mb_tgt, reduction="none")
                 split_w = torch.where(is_split_tgt, torch.full_like(ce_all, 0.50), torch.where(is_mv, torch.full_like(ce_all, 0.04), torch.zeros_like(ce_all)))
                 tact_ce = (ce_all * split_w).sum() / split_w.sum().clamp(min=1.0)
-                loss = 1.0 * kl_loss + 0.35 * tact_ce
+                loss = 1.5 * kl_loss + 0.25 * tact_ce
 
             if torch.isfinite(loss):
                 loss.backward()

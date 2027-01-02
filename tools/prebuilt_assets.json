@@ -2,13 +2,24 @@
   "repo": "cqy20070511/hsfz_ExPloRatioN_Site",
   "release_tag": "godot-assets",
   "packs": {
-    "gi-and-ai": {
-      "version": "v2",
-      "name": "gi-and-ai-v2.tar.zst",
-      "sha256": "b3f7dc85d26181feb8f14c4bb4d0e6a52dd60ae772d2b48c8f35f556f49d51d8",
-      "size_bytes": 15577632,
+    "build-fonts": {
+      "version": "v1",
+      "name": "build-fonts-v1.tar.zst",
+      "sha256": "d605b5c2791f765420d49c92b97d8d1b2dfc4572d860dc672933508506200f1c",
+      "size_bytes": 11830544,
       "files": [
-        "godot/assets/gi/voxelgi_core.res",
+        ".cache/fonts/LXGWWenKaiScreen.ttf"
+      ]
+    },
+    "gi-and-ai": {
+      "version": "v3",
+      "name": "gi-and-ai-v3.tar.zst",
+      "sha256": "9ed36fec3b43db387179f80738cac4522e675ad16cf5d40c7043ae17bf7c67b5",
+      "size_bytes": 50429875,
+      "files": [
+        "godot/assets/gi/campus_lm_day.res",
+        "godot/assets/gi/campus_lm_night.res",
+        "godot/assets/ui/fonts/campus_ui.ttf",
         "godot/assets/models/douzero_wp_fp16.bin",
         "godot/assets/models/generals_ffa_fp16.bin"
       ]

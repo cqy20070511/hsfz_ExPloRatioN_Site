@@ -3,6 +3,7 @@ render_mode blend_mix, depth_draw_never, cull_disabled;
 
 uniform float u_night = 0.0;
 uniform float u_rain = 0.0;
+uniform float u_rain_streaks = 1.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -74,8 +75,8 @@ void fragment() {
 
 	// Subtle per-pane glass tint & roughness imperfection
 	float grime = vnoise2(vec2(facade_u, facade_v) * 0.75 + vec2(5.2, 1.8));
-	float rain_streak = vnoise2(vec2(facade_u * 8.0, facade_v * 1.4));
-	float rain_wet = u_rain * smoothstep(0.45, 0.80, rain_streak);
+	float rain_streak = (u_rain > 0.01 && u_rain_streaks > 0.01 && view_dist < 48.0) ? vnoise2(vec2(facade_u * 8.0, facade_v * 1.4)) : 0.0;
+	float rain_wet = u_rain * u_rain_streaks * smoothstep(0.45, 0.80, rain_streak);
 
 	vec3 glass_tint = mix(vec3(0.46, 0.62, 0.72), vec3(0.58, 0.72, 0.80), h1) * (0.72 + 0.28 * COLOR.rgb);
 	ALBEDO = glass_tint * mix(0.42, 0.26, u_night);

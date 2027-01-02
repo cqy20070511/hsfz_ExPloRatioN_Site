@@ -33,15 +33,15 @@ var _opt_preset: OptionButton
 var _opt_scale: OptionButton
 var _opt_aa: OptionButton
 var _opt_shadow: OptionButton
-var _chk_vgi: CheckBox
 var _chk_ssil: CheckBox
 var _chk_ssao: CheckBox
+var _opt_ssr: OptionButton
 var _chk_bloom: CheckBox
-var _opt_lights: OptionButton
 var _opt_clouds: OptionButton
 var _chk_interior: CheckBox
 var _chk_antitile: CheckBox
 var _opt_rain: OptionButton
+var _opt_wetness: OptionButton
 var _opt_water: OptionButton
 var _opt_mirror: OptionButton
 var _opt_tree_lod: OptionButton
@@ -225,25 +225,27 @@ func sync_from_live_state() -> void:
 		_manager.frame_pacing = _player.get_frame_pacing_mode()
 		_manager.base_fov = _player.base_fov
 	if _weather != null:
-		_manager.voxel_gi = _weather.is_voxel_gi_enabled()
 		_manager.ssil = _weather.is_ssil_enabled()
 		_manager.ssao = _weather.is_ssao_enabled()
+		_manager.ssr_mode = _weather.get_ssr_mode()
 		_manager.bloom = _weather.is_bloom_enabled()
+		_manager.rain_quality = _weather.get_rain_quality()
+		_manager.rain_wetness = _weather.get_wetness_quality()
 	_manager.quality_preset = _manager.detect_matching_preset()
 
 	_select_by_id(_opt_preset, _manager.quality_preset)
 	_select_float_option(_opt_scale, SettingsManager.RENDER_SCALE_OPTIONS, _manager.render_scale)
 	_select_by_id(_opt_aa, _manager.aa_mode)
 	_select_by_id(_opt_shadow, _manager.shadow_quality)
-	_chk_vgi.button_pressed = _manager.voxel_gi
 	_chk_ssil.button_pressed = _manager.ssil
 	_chk_ssao.button_pressed = _manager.ssao
+	_select_by_id(_opt_ssr, _manager.ssr_mode)
 	_chk_bloom.button_pressed = _manager.bloom
-	_select_by_id(_opt_lights, _manager.indoor_lights)
 	_select_by_id(_opt_clouds, _manager.cloud_steps)
 	_chk_interior.button_pressed = _manager.interior_mapping
 	_chk_antitile.button_pressed = _manager.anti_tile
 	_select_by_id(_opt_rain, _manager.rain_quality)
+	_select_by_id(_opt_wetness, _manager.rain_wetness)
 	_select_by_id(_opt_water, _manager.water_reflection)
 	_select_by_id(_opt_mirror, _manager.mirror_quality)
 	_select_float_option(_opt_tree_lod, SettingsManager.TREE_LOD_OPTIONS, _manager.tree_lod)
@@ -437,18 +439,6 @@ func _build_graphics_page(parent: VBoxContainer) -> Control:
 	gi_grid.add_theme_constant_override("v_separation", 4)
 	v.add_child(gi_grid)
 
-	_chk_vgi = CheckBox.new()
-	_chk_vgi.text = "VoxelGI (G)"
-	_chk_vgi.focus_mode = Control.FOCUS_NONE
-	_style_checkbox(_chk_vgi)
-	_chk_vgi.toggled.connect(func(on: bool) -> void:
-		if _sync_guard:
-			return
-		_manager.voxel_gi = on
-		_on_custom_graphics_changed()
-	)
-	gi_grid.add_child(_chk_vgi)
-
 	_chk_ssil = CheckBox.new()
 	_chk_ssil.text = "SSIL 间接光"
 	_chk_ssil.focus_mode = Control.FOCUS_NONE
@@ -485,14 +475,14 @@ func _build_graphics_page(parent: VBoxContainer) -> Control:
 	)
 	gi_grid.add_child(_chk_bloom)
 
-	_opt_lights = _make_option([["6", 6], ["12", 12], ["20", 20]], 180.0)
-	_opt_lights.item_selected.connect(func(idx: int) -> void:
+	_opt_ssr = _make_option([["关闭", 0], ["仅雨天", 1], ["开启", 2]], 180.0)
+	_opt_ssr.item_selected.connect(func(idx: int) -> void:
 		if _sync_guard:
 			return
-		_manager.indoor_lights = _opt_lights.get_item_id(idx)
+		_manager.ssr_mode = _opt_ssr.get_item_id(idx)
 		_on_custom_graphics_changed()
 	)
-	_make_row(v, "室内动态光源").add_child(_opt_lights)
+	_make_row(v, "SSR 屏幕空间反射").add_child(_opt_ssr)
 
 	_opt_clouds = _make_option([["关闭", 0], ["低", 6], ["中", 8], ["高", 16]], 180.0)
 	_opt_clouds.item_selected.connect(func(idx: int) -> void:
@@ -542,6 +532,20 @@ func _build_graphics_page(parent: VBoxContainer) -> Control:
 	)
 	_make_row(v, "雨天特效").add_child(_opt_rain)
 
+	_opt_wetness = _make_option([
+		["关闭", 0],
+		["基础湿润", 1],
+		["积水与涟漪", 2],
+		["完整积水", 3],
+	], 180.0)
+	_opt_wetness.item_selected.connect(func(idx: int) -> void:
+		if _sync_guard:
+			return
+		_manager.rain_wetness = _opt_wetness.get_item_id(idx)
+		_on_custom_graphics_changed()
+	)
+	_make_row(v, "雨天地表潮湿").add_child(_opt_wetness)
+
 	_opt_water = _make_option([
 		["低", 0],
 		["中", 1],
@@ -580,7 +584,7 @@ func _build_graphics_page(parent: VBoxContainer) -> Control:
 		_manager.tree_lod = SettingsManager.TREE_LOD_OPTIONS[idx]
 		_on_custom_graphics_changed()
 	)
-	_make_row(v, "树木细节").add_child(_opt_tree_lod)
+	_make_row(v, "几何与树木细节").add_child(_opt_tree_lod)
 
 	return v
 
@@ -779,6 +783,18 @@ func _build_campus_page(parent: VBoxContainer) -> Control:
 		_manager.save_to_disk()
 	)
 	v.add_child(_chk_debug_overlay)
+
+	var tuner_row := _make_row(v, "光照实时调参 (F8)")
+	var tuner_btn := Button.new()
+	tuner_btn.text = "打开面板"
+	tuner_btn.focus_mode = Control.FOCUS_NONE
+	tuner_btn.custom_minimum_size = Vector2(112, 30)
+	tuner_btn.pressed.connect(func() -> void:
+		emit_signal("closed")
+		if _campus_ui != null and _campus_ui.has_method("set_lighting_tuner_visible"):
+			_campus_ui.call("set_lighting_tuner_visible", true)
+	)
+	tuner_row.add_child(tuner_btn)
 
 	return v
 

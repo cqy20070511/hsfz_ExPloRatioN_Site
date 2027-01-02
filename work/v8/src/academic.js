@@ -151,14 +151,13 @@ function facade(w,n,floors,depth,tone){
   const width=n*4
   for(let j=1;j<=floors;j++){
     let y=j*F
-    if(j===1)w.box(-8,y+2,0,48,4.06,depth-4.4,cream,0,'tiles')
-    else if(j!==4)w.box(0,y+2,0,width,4.06,depth-4.4,cream,0,'tiles')
+    if(j!==1&&j!==4)w.box(0,y+2,.55,width,4.06,depth-3.3,cream,0,'tiles')
     w.box(0,y-.12,0,width+.22,.27,depth+1,tile,0,'tiles')
     for(let s of [0,pi])w.at(0,0,s,()=>{
       let z=depth/2
       for(let i=-n/2;i<n/2;i++){
         let x=(i+.5)*4
-        if(j!==4&&(j!==1||(s===0?x:-x)<16))panes(w,x,y+2,z-2.13,3.66,2.35,3)
+        if(j!==1&&j!==4)panes(w,x,y+2,s===0?z-1.03:z-2.13,3.66,2.35,3)
         w.box(x-1.89,y+2,z-.13,.35,4.09,.45,s===0?'#d99069':tone,0,'tiles')
       }
       const railWidth=n===16&&s===pi?53:width
@@ -168,7 +167,8 @@ function facade(w,n,floors,depth,tone){
         for(let j=-25;j<=25;j+=2)w.box(j,y+1.167,z,.046,.21,.044,'#7e8683',0,'metal')
         if(s===0)for(let k=-3;k<=3;k++)for(let t=0;t<6;t++)w.box(k*8,y+.086+t*.171,z+.12,7.96,.077,.098,'#b0b9b9',0,'metal')
       w.box(0,y+3.58,z-.21,width,.42,.41,tone)
-      w.box(0,y+3.35,z-1,width,.08,1.99,'#baa58e')
+      if(s===0)w.box(0,y+3.34,z-.55,width,.06,1.10,'#baa58e')
+      else w.box(0,y+3.34,z-1,width,.06,1.99,'#baa58e')
     })
   }
   w.box(0,(floors+1)*F+.22,0,width+1.36,.58,depth+1.8,tone,0,'tiles')

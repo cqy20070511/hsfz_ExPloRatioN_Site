@@ -82,16 +82,16 @@ export function connections(w){
   w.lifts=[]
   liftGlass(w)
   w.group('进德楼 · 连廊')
-  // The second-floor east end and the entire fifth floor have interiors.
-  for(const j of [2,3,5])w.hit(0,j*F+2,44,64.1,4,8.89)
-  w.hit(-8,F+2,44,48,4,8.89)
+  // Second and fifth floors have full interiors; remaining floors use expanded 9.7 m placeholders.
+  for(const j of [2,3,5])w.hit(0,j*F+2,44.55,64.1,4,9.99)
   w.hit(0,14,37.5,53.06,20,.26)
   for(let j=1;j<=5;j++){
     let Y=j*F
     w.hit(0,Y-.12,38.4,53.2,.25,2.5)
     w.box(0,Y+.009,38.58,53.12,.025,1.92,'#87b5bd',0,'stone')
-    for(let i of [-20,0,20]){
-      w.box(i,Y+3.46,38.79,1.75,.08,.27,'#fff4ba',0,'light')
+    for(let i of [-24,-18,-12,-6,0,6,12,18,24]){
+      w.box(i,Y+3.29,38.58,1.66,.04,.30,'#b6c3c3',0,'metal')
+      w.box(i,Y+3.264,38.58,1.56,.014,.24,'#fff4ba',0,'light')
     }
   }
   for(const s of [-1,1]){

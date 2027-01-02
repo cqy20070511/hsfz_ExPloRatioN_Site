@@ -411,7 +411,7 @@ function ceilingFan(w,x,z){
 function entryHall(w){
   // Recess the counters 3 m behind their old line to leave a broad turning aisle.
   w.box(-12.75,.052,4.68,36.5,.034,17.64,'#ede0c9',0,'floor')
-  w.box(0,.052,13.72,8.4,.034,.45,'#d4bdad',0,'granite')
+  w.box(0,.052,13.725,8.4,.034,.45,'#d4bdad',0,'granite')
   w.box(-12.75,3.717,4.69,36.53,.117,17.66,'#fffbe9')
   w.box(-25.97,3.829,4.69,10.08,.19,17.83,'#d7c5b2')
   w.wall(0,3.545,13.38,8.45,.372,.24,ivory)
@@ -581,7 +581,7 @@ function dining(w){
     else print(w,0,2.18,.028,.716,1.26,502+(v<0?0:1)*173,1034,170,305)
   })
   for(let u of [8.44,12.79,17.26])fan(w,u,-3.917,0)
-  w.box(13.247,.05,4.696,15.508,.038,17.59,'#f8f7f6',0,paving)
+  w.box(13.2505,.05,4.696,15.501,.038,17.59,'#f8f7f6',0,paving)
   w.box(13.247,3.71,2.215,15.51,.148,12.63,'#51482f')
   w.box(13.247,3.71,10.998,15.51,.148,4.987,'#fff8e4')
   for(let j=0;j<76;j++)w.box(5.586+j*.202,3.583,2.214,.092,.134,12.55,j%4?'#d2bca0':'#cbb493',0,'oak')

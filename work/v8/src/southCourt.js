@@ -40,7 +40,8 @@ function planters(w,s,A,P,y,fl){
 }
 export function southCourt(w,s){
   const path=courtEdge(s),[A,B]=path,P=path.at(-1)
-  const g=new ExtrudeGeometry(new Shape(path.map(([x,z])=>new Vector2(x,-z))),{depth:.295,bevelEnabled:false}).rotateX(-pi/2)
+  const slabPath=[roomPoint(s,4,-s*5.05,-6),roomPoint(s,4,-s*5.05,2.27),B,...path.slice(2)]
+  const g=new ExtrudeGeometry(new Shape(slabPath.map(([x,z])=>new Vector2(x,-z))),{depth:.295,bevelEnabled:false}).rotateX(-pi/2)
   const boardX=(A[0]+B[0])/2,boardZ=(A[1]+B[1])/2
   for(let j=1;j<=6;j++){
     const y=j*F+rise,fl=j+1

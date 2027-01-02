@@ -49,6 +49,15 @@ function findChrome() {
   const browser = await chromium.launch(launchOpts)
   try {
     const pg = await browser.newPage({ acceptDownloads: true })
+    const wenkaiPath = path.resolve(__dirname, '..', '..', '.cache', 'fonts', 'LXGWWenKaiScreen.ttf')
+    if (fs.existsSync(wenkaiPath)) {
+      const wenkaiB64 = fs.readFileSync(wenkaiPath).toString('base64')
+      await pg.addStyleTag({
+        content: `@font-face { font-family: "CampusWenKai"; src: url("data:font/ttf;base64,${wenkaiB64}") format("truetype"); font-weight: 100 900; font-display: block; }`,
+      })
+      await pg.evaluate(() => document.fonts.load('bold 48px "CampusWenKai"'))
+      console.log('[exportCpp] Loaded CampusWenKai from', wenkaiPath)
+    }
     pg.on('console', m => {
       if (m.type() === 'error') console.error('[CHROME ERR]', m.text().slice(0, 200))
     })

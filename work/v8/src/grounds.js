@@ -282,7 +282,21 @@ function garden(w){
       w.box(sx*x,.568,sz*4.11,.111,.556,.111,'#6d7979',0,'metal')
       w.box(sx*x,.826,sz*4.11,.115,.112,.115,'#e8e8d7',0,'light')
     }
-    w.hit(sx*21.34,.39,sz*11.75,3.3,.78,12.6,0,false)
+    // Match the tapered trapezoid curb exactly (zero air-wall overhang onto the diagonal arcade walkway)
+    const rectHit=(x0,x1,z0,z1)=>w.hit(sx*(x0+x1)*.5,.39,sz*(z0+z1)*.5,x1-x0,.78,z1-z0,0,false)
+    const zB=curb.span(curb.b),zM=curb.span(21.35),zU=curb.span(20.45),zT=curb.span(19.65)
+    rectHit(curb.a,curb.b-.24,curb.start,zB)
+    rectHit(curb.b-.24,curb.b,curb.start+.26,zB)
+    rectHit(curb.a,21.35,zB,zM)
+    rectHit(21.35,22.35,zB,curb.span(22.35))
+    rectHit(curb.a,20.45,zM,zU)
+    rectHit(curb.a,19.65,zU,zT)
+    const p1x=sx*curb.b,p1z=sz*zB,p2x=sx*(curb.a+.36),p2z=sz*curb.span(curb.a+.36)
+    const ddx=p2x-p1x,ddz=p2z-p1z,dLen=Math.hypot(ddx,ddz),tx=ddx/dLen,tz=ddz/dLen
+    let nx=-tz,nz=tx
+    if(nx*(sx*(curb.a+1)-p1x)+nz*(sz*(curb.start+1)-p1z)<0){nx=-nx;nz=-nz}
+    const diagH=.42
+    w.hit((p1x+p2x)*.5+nx*diagH*.5,.39,(p1z+p2z)*.5+nz*diagH*.5,dLen-.04,.78,diagH,Math.atan2(-tz,tx),false)
   }
   function boulder(x,z,carved){
     if(carved){
@@ -404,18 +418,77 @@ function garden(w){
     w.add(orb,x,.934,z,.84,.84,.84,w.pick(['#dcc6ac','#d5c2ae','#dfcab1']),a,'sanded',null,{x:0,y:0,w:10,h:5})
     w.hit(x,.926,z,1.54,1.72,1.54,0,false)
   }
-  for(let j=0;j<44;j++){
-    const z=-10.9+(j+.5)*21.8/44,y=bridgeY(z),a=Math.atan(1.98*z/(10.9**2))
-    w.tilt(0,y-.191,z,3.81,.375,.524,'#9e9285',a,0,'stone')
-    w.tilt(0,y-.422,z,3.87,.103,.531,'#766c5e',a,0,'granite')
-    w.tilt(0,y-.53,z,3.894,.112,.515,'#b8aa99',a,0,'granite')
-    for(let s of [-1,1]){
-      w.tilt(1.78*s,y+.021,z,.368,.772,.501,'#cbbbaa',a,0,'stone')
-      w.tilt(1.78*s,y+.414,z,.434,.049,.512,'#7b7264',a)
-      w.tilt(1.78*s,y+.465,z,.429,.058,.499,'#f0dfcb',a,0,'granite')
-      w.tilt(1.78*s,y-.315,z,.456,.096,.527,'#d9c8b4',a,0,'granite')
-      w.tilt(1.505*s,y+.005,z,.104,.012,.5,'#b9a58f',a,0,'granite')
+  function archStrip(dy,W,H,segs=44){
+    const p=[],n=[],u=[],ix=[],x0=-W*.5,x1=W*.5
+    const yt=[],zt=[],yb=[],zb=[],ny=[],nz=[],slA=[]
+    for(let k=0;k<=segs;k++){
+      const z=-10.9+21.8*k/segs,y=bridgeY(z)+dy,sl=-1.98*z/(10.9*10.9)
+      const inv=1/Math.hypot(1,sl),cny=inv,cnz=-sl*inv
+      ny.push(cny);nz.push(cnz);slA.push(k/segs)
+      yt.push(y+cny*H*.5);zt.push(z+cnz*H*.5)
+      yb.push(y-cny*H*.5);zb.push(z-cnz*H*.5)
     }
+    const pushV=(vx,vy,vz,nx,nyv,nzv,tu,tv)=>{p.push(vx,vy,vz);n.push(nx,nyv,nzv);u.push(tu,tv)}
+    // TOP (+N)
+    let base=p.length/3
+    for(let k=0;k<=segs;k++){
+      pushV(x0,yt[k],zt[k],0,ny[k],nz[k],0,slA[k])
+      pushV(x1,yt[k],zt[k],0,ny[k],nz[k],1,slA[k])
+    }
+    for(let k=0;k<segs;k++){const a=base+2*k,b=a+1,c=a+2,d=a+3;ix.push(a,c,d,a,d,b)}
+    // BOTTOM (-N)
+    base=p.length/3
+    for(let k=0;k<=segs;k++){
+      pushV(x0,yb[k],zb[k],0,-ny[k],-nz[k],0,slA[k])
+      pushV(x1,yb[k],zb[k],0,-ny[k],-nz[k],1,slA[k])
+    }
+    for(let k=0;k<segs;k++){const a=base+2*k,b=a+1,c=a+2,d=a+3;ix.push(a,d,c,a,b,d)}
+    // RIGHT (+X)
+    base=p.length/3
+    for(let k=0;k<=segs;k++){
+      pushV(x1,yb[k],zb[k],1,0,0,slA[k],0)
+      pushV(x1,yt[k],zt[k],1,0,0,slA[k],1)
+    }
+    for(let k=0;k<segs;k++){const a=base+2*k,b=a+1,c=a+2,d=a+3;ix.push(a,b,d,a,d,c)}
+    // LEFT (-X)
+    base=p.length/3
+    for(let k=0;k<=segs;k++){
+      pushV(x0,yb[k],zb[k],-1,0,0,slA[k],0)
+      pushV(x0,yt[k],zt[k],-1,0,0,slA[k],1)
+    }
+    for(let k=0;k<segs;k++){const a=base+2*k,b=a+1,c=a+2,d=a+3;ix.push(a,d,b,a,c,d)}
+    // SOUTH CAP (+Z, k = segs)
+    base=p.length/3
+    pushV(x0,yb[segs],zb[segs],0,-nz[segs],ny[segs],0,0)
+    pushV(x1,yb[segs],zb[segs],0,-nz[segs],ny[segs],1,0)
+    pushV(x1,yt[segs],zt[segs],0,-nz[segs],ny[segs],1,1)
+    pushV(x0,yt[segs],zt[segs],0,-nz[segs],ny[segs],0,1)
+    ix.push(base,base+1,base+2,base,base+2,base+3)
+    // NORTH CAP (-Z, k = 0)
+    base=p.length/3
+    pushV(x0,yb[0],zb[0],0,nz[0],-ny[0],0,0)
+    pushV(x1,yb[0],zb[0],0,nz[0],-ny[0],1,0)
+    pushV(x1,yt[0],zt[0],0,nz[0],-ny[0],1,1)
+    pushV(x0,yt[0],zt[0],0,nz[0],-ny[0],0,1)
+    ix.push(base,base+2,base+1,base,base+3,base+2)
+    const g=new T.BufferGeometry()
+    g.setAttribute('position',new T.Float32BufferAttribute(p,3))
+    g.setAttribute('normal',new T.Float32BufferAttribute(n,3))
+    g.setAttribute('uv',new T.Float32BufferAttribute(u,2))
+    g.setIndex(ix)
+    return g
+  }
+  w.add(archStrip(-.191,3.81,.375),0,0,0,1,1,1,'#9e9285',0,'stone')
+  w.add(archStrip(-.422,3.87,.103),0,0,0,1,1,1,'#766c5e',0,'granite')
+  w.add(archStrip(-.53,3.894,.112),0,0,0,1,1,1,'#b8aa99',0,'granite')
+  const railWall=archStrip(.021,.368,.772),railTrim=archStrip(.414,.434,.049),
+    railCap=archStrip(.465,.429,.058),railApron=archStrip(-.315,.456,.096),railCurb=archStrip(.005,.104,.012)
+  for(let s of [-1,1]){
+    w.add(railWall,1.78*s,0,0,1,1,1,'#cbbbaa',0,'stone')
+    w.add(railTrim,1.78*s,0,0,1,1,1,'#7b7264',0)
+    w.add(railCap,1.78*s,0,0,1,1,1,'#f0dfcb',0,'granite')
+    w.add(railApron,1.78*s,0,0,1,1,1,'#d9c8b4',0,'granite')
+    w.add(railCurb,1.505*s,0,0,1,1,1,'#b9a58f',0,'granite')
   }
   for(let s of [-1,1]){
     for(let j=0;j<3;j++){

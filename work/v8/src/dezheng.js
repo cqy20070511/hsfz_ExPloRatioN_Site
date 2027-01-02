@@ -294,7 +294,7 @@ export function dezheng(w){
         stone(0,h/2,u-.19,11.49,h,.388,'#b3b1ae')
         stone(0,h-.012,u-.029,11.5,.045,.091,'#e4ded6')
       }
-      stone(0,1.108,1.658,11.5,2.216,3.333,'#c6c2ba')
+      stone(0,1.108,1.63375,11.5,2.216,3.2845,'#c6c2ba')
       for(const s of sides){
         for(let k=0;k<5;k++){
           const z=1.475+1.569*k,h=3.08-.48*k,x=s*6.493

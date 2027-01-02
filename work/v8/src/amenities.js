@@ -245,13 +245,13 @@ export function dispensers(w,floorNo,side,y=0){
     print(w,0,y+.295,.692,.934,.192,1257,791,777,200)
     box(0,1.058,.193,1.205,.609,.193,'#61757b','brushed')
     box(0,1.075,.297,1.159,.603,.022,'#869da4','metal')
-    box(0,.806,.49,1.275,.078,.443,'#607780','metal')
+    box(0,.80375,.49,1.275,.0735,.443,'#607780','metal')
     box(0,.849,.487,1.235,.017,.373,'#c6d4d4','brushed')
     // The small drain grille lies flat in the stainless drip tray.
     w.add(panel,0,y+.86,.494,1.13,.263,1,'#ffffff',0,art,
       new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),-Math.PI/2),
       {x:7/2048,y:12/1024,w:840/2048,h:92/1024})
-    box(0,.844,.692,1.277,.047,.039,rim,'metal')
+    box(0,.854,.692,1.277,.027,.039,rim,'metal')
     box(0,1.476,.322,1.276,.256,.471,'#c4d0d1','brushed')
     box(0,1.592,.319,1.289,.036,.497,shadow,'metal')
     print(w,0,y+1.474,.562,1.225,.196,1257,639,777,137)

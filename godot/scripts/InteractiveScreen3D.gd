@@ -75,7 +75,6 @@ func setup(p_name: String, raw_center: Vector3, p_floor_y: float, p_modal: Contr
 	screen_mesh.name = p_name + "_Quad"
 	screen_mesh.mesh = quad
 	screen_mesh.material_override = _screen_mat
-	# Hard NVIDIA VoxelGI anti-crash constraint: never GI_MODE_DYNAMIC
 	screen_mesh.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	screen_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	screen_mesh.visible = false
@@ -294,3 +293,8 @@ func forward_key(event: InputEventKey) -> void:
 		return
 	var ev := event.duplicate() as InputEventKey
 	sub_viewport.push_input(ev, true)
+
+
+func _exit_tree() -> void:
+	if _screen_mat != null:
+		_screen_mat.albedo_texture = null

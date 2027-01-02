@@ -119,7 +119,7 @@ function tower(w,wing,s) {
     const dir=u<C?1:-1, side=dir>0?.198:width-.198, at=t=>y0+t*delta
     const cheek=C-dir*.078, centreRail=C-dir*.169, edge=side+dir*.148
     const steps=13, tread=run/steps, span=2.233
-    slope(u,at(.5)-.209,span,.244,len,angle,'#e7ebe3')
+    slope(u,at(.5)-.209,span-.012,.244,len,angle,'#e7ebe3')
     slope(cheek,at(.5)-.116,.088,.381,len-.052,angle,'#e0e2db')
     slope(cheek,at(.5)+.103,.092,.038,len-.07,angle,'#878f8a','granite')
     slope(side,at(.5)+.515,.03,1.156,len-.275,angle,'#badee2','ceramic')

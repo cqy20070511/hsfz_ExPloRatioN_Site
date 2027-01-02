@@ -241,10 +241,20 @@ func describe_place(pos: Vector3) -> Dictionary:
 			}
 
 	var level := int(round(y / 4.05)) + 1
-	if z >= 39.75 and z < 48.4 and a < 32.0 and (level == 5 or (level == 2 and x > 16.0)):
+	if z >= 39.75 and z < 49.5 and a < 32.0 and (level == 5 or level == 2):
+		if a >= 12.0:
+			return {
+				"name": "进德楼 · %dF %s教师办公室" % [level, "东" if x > 0.0 else "西"],
+				"site_index": 22,
+			}
+		if level == 2:
+			return {
+				"name": "进德楼 · 2F 数学建模室%s" % ("Ⅰ" if x < 0.0 else "Ⅱ"),
+				"site_index": 26,
+			}
 		return {
-			"name": "进德楼 · %dF %s %s" % [level, "东" if x > 0.0 else "西", "物理实验室" if a < 16.0 else "教师办公室"],
-			"site_index": 21 if a < 16.0 else 22,
+			"name": "进德楼 · 5F %s实验室" % ("力学" if x < 0.0 else "电学"),
+			"site_index": 21,
 		}
 	if x >= 94.55 and x < 101.0 and absf(z - 30.0) < 7.0:
 		return {"name": "奥翔楼 · 西门", "site_index": 23}

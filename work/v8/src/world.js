@@ -256,9 +256,9 @@ export class World {
       let X=this.cursor.x+2,Y=this.cursor.y+2,c=this.ctx;this.cursor.x+=W+4
       c.fillStyle=bg;c.fillRect(X,Y,W,H)
       c.textAlign='center';c.textBaseline='middle';c.fillStyle=fg
-      c.font='bold '+Math.floor(Math.min(68,W/Math.max(1,str.length*.84)))+'px "Microsoft YaHei",sans-serif'
+      c.font='bold '+Math.floor(Math.min(68,W/Math.max(1,str.length*.84)))+'px "CampusWenKai","LXGW WenKai Screen","KaiTi","Noto Sans CJK SC",serif'
       if(bg==='transparent'){c.shadowColor='rgba(26,22,14,.68)';c.shadowOffsetY=2;c.shadowBlur=3}
-      if(str.length===1&&['#ffce67','#755445','#e9b454','#ac2421','#f9d172'].includes(fg))c.font='bold 72px KaiTi,STKaiti,serif'
+      if(str.length===1&&['#ffce67','#755445','#e9b454','#ac2421','#f9d172'].includes(fg))c.font='bold 72px "CampusWenKai","LXGW WenKai Screen","KaiTi","STKaiti",serif'
       c.fillText(str,X+W/2,Y+H*.53,W*.95)
       uv={x:X/2048,y:1-(Y+H)/2048,w:W/2048,h:H/2048,mat:'label'+this.page};this.labels.set(key,uv)
     }

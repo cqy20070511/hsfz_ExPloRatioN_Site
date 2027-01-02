@@ -52,7 +52,7 @@ function officeKit(w,s){
   wall(-2.125*s,1.887,-2.8,.17,3.774,5.6,plaster,'mosaic')
   wall(.75*s,1.887,-5.51,5.92,3.774,.18,plaster,'ceramic')
   for(const side of [-1,1]){
-    const end=side>0?3.71:2.21,len=end-1.496
+    const end=side>0?3.548:2.21,len=end-1.496
     wall((1.496+len/2)*side*s,1.887,-.153,len,3.774,.178,plaster,'mosaic')
     box((1.496+len/2)*side*s,.098,-.051,len,.187,.032,ink)
     box(side*1.484*s,1.478,-.136,.096,2.956,.22,silver,'brushed')
@@ -91,7 +91,7 @@ function officeKit(w,s){
   }
   // The actual south wall faces the campus avenue.
   w.at(3.62*s,-2.8,s*pi/2,()=>{
-    wall(0,.492,0,5.6,.984,.18,plaster,'mosaic');wall(0,3.38,0,5.6,.833,.18,plaster,'ceramic')
+    wall(0,.47375,0,5.6,.9475,.18,plaster,'mosaic');wall(0,3.4135,0,5.6,.766,.18,plaster,'ceramic')
     for(let i=0;i<=6;i++)box((i-3)*.914,1.981,0,.081,2.07,.136,ink)
     for(let i=0;i<6;i++)box((i-2.5)*.914,1.981,-.013,.871,2.066,.027,'#749799','glass')
     for(let y of [.981,2.561,2.997])box(0,y,0,5.572,.067,.143,ink)

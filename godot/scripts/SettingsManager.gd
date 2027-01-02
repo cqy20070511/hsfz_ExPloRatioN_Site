@@ -25,16 +25,16 @@ const PRESET_CONFIGS: Array[Dictionary] = [
 		"render_scale": 0.75,
 		"aa_mode": 1,           # 仅 FXAA
 		"shadow_quality": 0,    # 1024 / Hard
-		"voxel_gi": false,
 		"ssil": false,
 		"ssao": false,
+		"ssr_mode": 0,
 		"bloom": false,
-		"indoor_lights": 6,
 		"cloud_steps": 0,
 		"interior_mapping": false,
 		"anti_tile": false,
 		"tree_lod": 3.0,
 		"rain_quality": 0,
+		"rain_wetness": 0,
 		"water_reflection": 0,
 		"mirror_quality": 0,
 	},
@@ -43,16 +43,16 @@ const PRESET_CONFIGS: Array[Dictionary] = [
 		"render_scale": 0.85,
 		"aa_mode": 1,           # 仅 FXAA
 		"shadow_quality": 1,    # 2048 / Soft Low
-		"voxel_gi": true,
 		"ssil": false,
 		"ssao": true,
+		"ssr_mode": 0,
 		"bloom": true,
-		"indoor_lights": 12,
 		"cloud_steps": 6,
 		"interior_mapping": true,
 		"anti_tile": false,
 		"tree_lod": 1.5,
 		"rain_quality": 1,
+		"rain_wetness": 1,
 		"water_reflection": 1,
 		"mirror_quality": 1,
 	},
@@ -61,16 +61,16 @@ const PRESET_CONFIGS: Array[Dictionary] = [
 		"render_scale": 1.0,
 		"aa_mode": 1,           # 仅 FXAA
 		"shadow_quality": 2,    # 2048 / 16-bit / 2-Split / Soft Med
-		"voxel_gi": true,
 		"ssil": false,
 		"ssao": true,
+		"ssr_mode": 0,
 		"bloom": true,
-		"indoor_lights": 20,
 		"cloud_steps": 8,
 		"interior_mapping": true,
 		"anti_tile": true,
 		"tree_lod": 1.0,
 		"rain_quality": 2,
+		"rain_wetness": 2,
 		"water_reflection": 1,
 		"mirror_quality": 2,
 	},
@@ -79,23 +79,22 @@ const PRESET_CONFIGS: Array[Dictionary] = [
 		"render_scale": 1.0,
 		"aa_mode": 4,           # MSAA 4x + FXAA
 		"shadow_quality": 3,    # 4096 / Soft High
-		"voxel_gi": true,
 		"ssil": true,
 		"ssao": true,
+		"ssr_mode": 1,          # 仅雨天
 		"bloom": true,
-		"indoor_lights": 20,
 		"cloud_steps": 16,
 		"interior_mapping": true,
 		"anti_tile": true,
 		"tree_lod": 0.6,
 		"rain_quality": 2,
+		"rain_wetness": 3,
 		"water_reflection": 2,
 		"mirror_quality": 2,
 	},
 ]
 
 const RENDER_SCALE_OPTIONS: Array[float] = [0.75, 0.85, 1.0]
-const INDOOR_LIGHT_OPTIONS: Array[int] = [6, 12, 20]
 const CLOUD_STEP_OPTIONS: Array[int] = [0, 6, 8, 16]
 const TREE_LOD_OPTIONS: Array[float] = [3.0, 1.5, 1.0, 0.6]
 
@@ -104,16 +103,16 @@ var quality_preset: int = QualityPreset.HIGH
 var render_scale: float = 1.0
 var aa_mode: int = 1           # 0=关, 1=仅FXAA, 2=MSAA 2x, 3=MSAA 2x+FXAA, 4=MSAA 4x+FXAA
 var shadow_quality: int = 2    # 0=1024/16b/Hard, 1=2048/16b/SoftLow, 2=2048/16b/SoftMed, 3=4096/32b/SoftHigh
-var voxel_gi: bool = true
 var ssil: bool = false
 var ssao: bool = true
+var ssr_mode: int = 0          # 0=关闭, 1=仅雨天, 2=开启
 var bloom: bool = true
-var indoor_lights: int = 20
 var cloud_steps: int = 8
 var interior_mapping: bool = true
 var anti_tile: bool = true
 var tree_lod: float = 1.0
 var rain_quality: int = 2      # 0=低, 1=中, 2=高
+var rain_wetness: int = 2      # 0=关闭, 1=基础湿润, 2=积水与涟漪, 3=完整积水
 var water_reflection: int = 1  # 0=低, 1=中, 2=高
 var mirror_quality: int = 2    # 0=关闭, 1=中, 2=高
 
@@ -149,16 +148,16 @@ func apply_preset(preset_id: int) -> void:
 	render_scale = float(cfg["render_scale"])
 	aa_mode = int(cfg["aa_mode"])
 	shadow_quality = int(cfg["shadow_quality"])
-	voxel_gi = bool(cfg["voxel_gi"])
 	ssil = bool(cfg["ssil"])
 	ssao = bool(cfg["ssao"])
+	ssr_mode = int(cfg["ssr_mode"])
 	bloom = bool(cfg["bloom"])
-	indoor_lights = int(cfg["indoor_lights"])
 	cloud_steps = int(cfg["cloud_steps"])
 	interior_mapping = bool(cfg["interior_mapping"])
 	anti_tile = bool(cfg["anti_tile"])
 	tree_lod = float(cfg["tree_lod"])
 	rain_quality = int(cfg["rain_quality"])
+	rain_wetness = int(cfg["rain_wetness"])
 	water_reflection = int(cfg["water_reflection"])
 	mirror_quality = int(cfg["mirror_quality"])
 
@@ -169,16 +168,16 @@ func detect_matching_preset() -> int:
 		if is_equal_approx(render_scale, float(cfg["render_scale"])) \
 			and aa_mode == int(cfg["aa_mode"]) \
 			and shadow_quality == int(cfg["shadow_quality"]) \
-			and voxel_gi == bool(cfg["voxel_gi"]) \
 			and ssil == bool(cfg["ssil"]) \
 			and ssao == bool(cfg["ssao"]) \
+			and ssr_mode == int(cfg["ssr_mode"]) \
 			and bloom == bool(cfg["bloom"]) \
-			and indoor_lights == int(cfg["indoor_lights"]) \
 			and cloud_steps == int(cfg["cloud_steps"]) \
 			and interior_mapping == bool(cfg["interior_mapping"]) \
 			and anti_tile == bool(cfg["anti_tile"]) \
 			and is_equal_approx(tree_lod, float(cfg["tree_lod"])) \
 			and rain_quality == int(cfg["rain_quality"]) \
+			and rain_wetness == int(cfg["rain_wetness"]) \
 			and water_reflection == int(cfg["water_reflection"]) \
 			and mirror_quality == int(cfg["mirror_quality"]):
 			return i
@@ -208,16 +207,20 @@ func load_from_disk() -> void:
 	render_scale = clampf(float(cf.get_value("graphics", "render_scale", render_scale)), 0.5, 1.0)
 	aa_mode = clampi(int(cf.get_value("graphics", "aa_mode", aa_mode)), 0, 4)
 	shadow_quality = clampi(int(cf.get_value("graphics", "shadow_quality", shadow_quality)), 0, 3)
-	voxel_gi = bool(cf.get_value("graphics", "voxel_gi", voxel_gi))
 	ssil = bool(cf.get_value("graphics", "ssil", ssil))
 	ssao = bool(cf.get_value("graphics", "ssao", ssao))
+	ssr_mode = clampi(int(cf.get_value("graphics", "ssr_mode", ssr_mode)), 0, 2)
 	bloom = bool(cf.get_value("graphics", "bloom", bloom))
-	indoor_lights = clampi(int(cf.get_value("graphics", "indoor_lights", indoor_lights)), 0, 20)
 	cloud_steps = clampi(int(cf.get_value("graphics", "cloud_steps", cloud_steps)), 0, 16)
 	interior_mapping = bool(cf.get_value("graphics", "interior_mapping", interior_mapping))
 	anti_tile = bool(cf.get_value("graphics", "anti_tile", anti_tile))
 	tree_lod = clampf(float(cf.get_value("graphics", "tree_lod", tree_lod)), 0.25, 5.0)
 	rain_quality = clampi(int(cf.get_value("graphics", "rain_quality", rain_quality)), 0, 2)
+	var rw_raw: Variant = cf.get_value("graphics", "rain_wetness", rain_wetness)
+	if typeof(rw_raw) == TYPE_BOOL:
+		rain_wetness = 2 if bool(rw_raw) else 0
+	else:
+		rain_wetness = clampi(int(rw_raw), 0, 3)
 	water_reflection = clampi(int(cf.get_value("graphics", "water_reflection", water_reflection)), 0, 2)
 	mirror_quality = clampi(int(cf.get_value("graphics", "mirror_quality", mirror_quality)), 0, 2)
 	quality_preset = detect_matching_preset()
@@ -241,16 +244,16 @@ func save_to_disk() -> void:
 	cf.set_value("graphics", "render_scale", render_scale)
 	cf.set_value("graphics", "aa_mode", aa_mode)
 	cf.set_value("graphics", "shadow_quality", shadow_quality)
-	cf.set_value("graphics", "voxel_gi", voxel_gi)
 	cf.set_value("graphics", "ssil", ssil)
 	cf.set_value("graphics", "ssao", ssao)
+	cf.set_value("graphics", "ssr_mode", ssr_mode)
 	cf.set_value("graphics", "bloom", bloom)
-	cf.set_value("graphics", "indoor_lights", indoor_lights)
 	cf.set_value("graphics", "cloud_steps", cloud_steps)
 	cf.set_value("graphics", "interior_mapping", interior_mapping)
 	cf.set_value("graphics", "anti_tile", anti_tile)
 	cf.set_value("graphics", "tree_lod", tree_lod)
 	cf.set_value("graphics", "rain_quality", rain_quality)
+	cf.set_value("graphics", "rain_wetness", rain_wetness)
 	cf.set_value("graphics", "water_reflection", water_reflection)
 	cf.set_value("graphics", "mirror_quality", mirror_quality)
 
@@ -318,13 +321,13 @@ func apply_to_scene(
 
 	if weather != null:
 		weather.set_shadow_quality(shadow_quality)
-		weather.set_voxel_gi_enabled(voxel_gi)
 		weather.set_ssil_enabled(ssil)
 		weather.set_ssao_enabled(ssao)
+		weather.set_ssr_mode(ssr_mode)
 		weather.set_bloom_enabled(bloom)
-		weather.set_indoor_light_limit(indoor_lights)
 		weather.set_cloud_steps(cloud_steps)
 		weather.set_rain_quality(rain_quality)
+		weather.set_wetness_quality(rain_wetness)
 		weather.set_water_reflection_quality(water_reflection)
 
 	if campus_loader != null:

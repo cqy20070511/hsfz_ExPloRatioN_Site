@@ -46,7 +46,7 @@ function stairs(w,s,j){
           w.box(0,height(t)-.038,z-dl*.5,width+.011,.055,.019,'#796958')
         }
       }
-      w.tilt(0,entry+h*.25-.235,length*.5,width,.212,Math.hypot(length,h*.5),'#e6e6d9',-Math.atan2(h*.5,length))
+      w.tilt(0,entry+h*.25-.235,length*.5,width-.012,.212,Math.hypot(length,h*.5),'#e6e6d9',-Math.atan2(h*.5,length))
       for(let side of [-1,1]){
         const x=side*(width*.5-.061)
         for(let dy of [.29,.554,.985])w.beam(x,height(0)+dy,0,x,height(1)+dy,length,dy>.9?.048:.018,dy>.9?'#82513d':rail,8,'metal')

@@ -11,7 +11,7 @@ export function sportsFoyer(w) {
   const sign=(str,x,y,z,a,h,r=0,col=navy)=>w.sign(str,x,y,z,a,h,'#fff9da',col,r)
   const slab=(x1,x2,z1,z2,y,h,c=stone,m='granite')=>b((x1+x2)/2,y-h/2,(z1+z2)/2,x2-x1,h,z2-z1,c,m)
   w.group('体育馆 · 首层门厅及操场通道')
-  slab(13.04,18.42,-21,21,g,.049,'#e2d5c0')
+  slab(13.0886,18.42,-21,21,g,.049,'#e2d5c0')
   for(const s of [-1,1]){
     solid(15.76,5.96,s*20.91,5.4,11.82,.24,cream)
     slab(18.35,19.65,s*6.86-2.02,s*6.86+2.02,.465,.42,'#ad8f7f')
@@ -95,7 +95,7 @@ export function sportsFoyer(w) {
   }
   // The gallery forms a full loop. These are actual slabs with an open stair well.
   w.group('体育馆 · 四楼环廊')
-  for(const [x,X,z,Z] of [[-18.48,-15.93,-34.15,34.15],[-15.93,13.136,-34.15,-26.86],[-15.93,13.136,26.86,34.15],[13.136,edge,-34.15,34.15],[edge,18.48,-34.15,-19.52],[edge,18.48,4,34.15]]){
+  for(const [x,X,z,Z] of [[-18.48,-15.936,-34.15,34.15],[-15.936,13.136,-34.15,-26.86],[-15.936,13.136,26.86,34.15],[13.136,edge,-34.15,34.15],[edge,18.48,-34.15,-19.52],[edge,18.48,4,34.15]]){
     slab(x,X,z,Z,hall,.307,'#e7d7ba')
   }
   for(const s of [-1,1]){

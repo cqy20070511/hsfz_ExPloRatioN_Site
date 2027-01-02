@@ -61,6 +61,9 @@ var seats: Array[Dictionary] = []
 var _seat_x := PackedFloat32Array()
 var _seat_floor_y := PackedFloat32Array()
 var _seat_z := PackedFloat32Array()
+var _seat_grid: Dictionary = {}
+const SEAT_GRID_INV_XZ: float = 0.25 # 4.0 m horizontal buckets
+const SEAT_GRID_INV_Y: float = 0.50  # 2.0 m vertical floor buckets
 
 var _chess_start: int = 0
 var _chess_end: int = 0
@@ -90,6 +93,17 @@ var _initialized: bool = false
 var _nodes_bound: bool = false
 var _walk_blend: float = 0.0
 var _run_blend: float = 0.0
+var _av_pose_valid: bool = false
+var _last_av_pos := Vector3(1e9, 1e9, 1e9)
+var _last_av_yaw: float = 1e9
+var _last_av_seated: bool = false
+var _last_av_fly: bool = false
+var _last_av_walk_blend: float = -1.0
+var _last_av_run_blend: float = -1.0
+
+
+static func _pack_seat_cell(fy: int, gx: int, gz: int) -> int:
+	return ((fy + 512) << 40) | (((gx + 32768) & 0xFFFFF) << 20) | ((gz + 32768) & 0xFFFFF)
 
 
 func _ready() -> void:
@@ -201,6 +215,7 @@ func _load_campus_json() -> void:
 				"last_open_floor": 0,
 				"last_digit_floor": -1,
 				"last_sel_floor": -1,
+				"phys_synced": false,
 				"riding": false,
 			})
 
@@ -212,20 +227,35 @@ func _load_campus_json() -> void:
 	_seat_x.clear()
 	_seat_floor_y.clear()
 	_seat_z.clear()
+	_seat_grid.clear()
+	var tmp_grid: Dictionary = {}
 	for js_var in doc.get("seats", []):
 		if js_var is Dictionary:
 			var js: Dictionary = js_var
 			var sx := float(js.get("x", 0.0))
 			var sy := float(js.get("y", 0.0))
 			var sz := float(js.get("z", 0.0))
+			var s_idx: int = seats.size()
+			var sfy: float = sy - 0.48
 			seats.append({
 				"pos": Vector3(sx, sy, sz),
 				"yaw": float(js.get("yaw", 0.0)),
 				"kind": str(js.get("kind", "chair")),
 			})
 			_seat_x.append(sx)
-			_seat_floor_y.append(sy - 0.48)
+			_seat_floor_y.append(sfy)
 			_seat_z.append(sz)
+			var ck: int = _pack_seat_cell(
+				int(floor(sfy * SEAT_GRID_INV_Y)),
+				int(floor(sx * SEAT_GRID_INV_XZ)),
+				int(floor(sz * SEAT_GRID_INV_XZ))
+			)
+			if not tmp_grid.has(ck):
+				tmp_grid[ck] = []
+			(tmp_grid[ck] as Array).append(s_idx)
+	for ck_var: Variant in tmp_grid.keys():
+		var ck_i: int = int(ck_var)
+		_seat_grid[ck_i] = PackedInt32Array(tmp_grid[ck_i] as Array)
 
 	_chess_start = int(doc.get("chessStart", 0))
 	_chess_end = int(doc.get("chessEnd", 0))
@@ -303,6 +333,21 @@ func _bind_scene_nodes() -> void:
 			var cn3 := cn as Node3D
 			cab_nodes.append(cn3)
 			cab_pos.append(cn3.global_position)
+			if cn3.get_node_or_null("CabCeilingLight") == null:
+				var cab_omni := OmniLight3D.new()
+				cab_omni.name = "CabCeilingLight"
+				cab_omni.position = Vector3(float(l["side"]) * 28.59, 2.76, 32.80)
+				cab_omni.light_color = Color(1.0, 0.95, 0.84)
+				cab_omni.light_energy = 0.85
+				cab_omni.omni_range = 3.35
+				cab_omni.omni_attenuation = 1.35
+				cab_omni.light_specular = 0.30
+				cab_omni.shadow_enabled = false
+				cab_omni.light_bake_mode = Light3D.BAKE_DISABLED
+				cab_omni.distance_fade_enabled = true
+				cab_omni.distance_fade_begin = 24.0
+				cab_omni.distance_fade_length = 8.0
+				cn3.add_child(cab_omni)
 		l["cabin_nodes"] = cab_nodes
 		l["cabin_base_pos"] = cab_pos
 		if not cab_nodes.is_empty():
@@ -672,19 +717,21 @@ func tick_world_mechanisms(dt: float, avatar: Dictionary) -> void:
 			cur_open = _move_towards(cur_open, 1.0 if should_open else 0.0, dt * 2.35)
 			l["open"] = cur_open
 
-		physics.set_lift_state(li, int(l["side"]), cur_h)
-
 		var dy := cur_h - 0.069
-		physics.set_block_vertical(int(l["roof_block"]), dy + 3.067, dy + 3.385)
-		physics.set_block_vertical(int(l["inner_block"]), dy, dy + 3.12)
-		physics.set_block_disabled(int(l["inner_block"]), cur_open > 0.96)
-		var fblocks: Array = l["floor_blocks"]
-		for f in fblocks.size():
-			physics.set_block_disabled(int(fblocks[f]), f == cur_floor and not is_riding and not is_moving and cur_open > 0.96)
-
 		var cab_dirty := absf(dy - float(l["last_dy"])) > 1e-4
 		var door_dirty := absf(cur_open - float(l["last_open"])) > 1e-4
 		var floor_changed := cur_floor != int(l["last_open_floor"])
+		var phys_synced := bool(l.get("phys_synced", false))
+
+		if cab_dirty or door_dirty or floor_changed or not phys_synced:
+			physics.set_lift_state(li, int(l["side"]), cur_h)
+			physics.set_block_vertical(int(l["roof_block"]), dy + 3.067, dy + 3.385)
+			physics.set_block_vertical(int(l["inner_block"]), dy, dy + 3.12)
+			physics.set_block_disabled(int(l["inner_block"]), cur_open > 0.96)
+			var fblocks: Array = l["floor_blocks"]
+			for f in fblocks.size():
+				physics.set_block_disabled(int(fblocks[f]), f == cur_floor and not is_riding and not is_moving and cur_open > 0.96)
+			l["phys_synced"] = true
 
 		if cab_dirty:
 			var c_nodes: Array = l["cabin_nodes"]
@@ -754,11 +801,14 @@ func sync_avatar(dt: float, avatar: Dictionary, visual_y: float = NAN) -> void:
 	if _avatar_root == null:
 		return
 	var is_fly: bool = bool(avatar.get("fly_mode", false))
-	_avatar_root.visible = not is_fly
+	if is_fly != _last_av_fly or not _av_pose_valid:
+		_avatar_root.visible = not is_fly
+		_last_av_fly = is_fly
 	if is_fly:
 		return
 	var apos: Vector3 = avatar["pos"]
 	var base_y: float = apos.y if is_nan(visual_y) else visual_y
+	var eff_pos := Vector3(apos.x, base_y, apos.z)
 	var yaw: float = float(avatar["yaw"])
 	var seated: bool = bool(avatar.get("seated", false))
 	var ph: float = float(avatar.get("walk_phase", 0.0))
@@ -772,6 +822,21 @@ func sync_avatar(dt: float, avatar: Dictionary, visual_y: float = NAN) -> void:
 	else:
 		_walk_blend = target_walk
 		_run_blend = target_run
+
+	if _av_pose_valid \
+		and _walk_blend <= 0.0001 \
+		and _last_av_walk_blend <= 0.0001 \
+		and seated == _last_av_seated \
+		and absf(yaw - _last_av_yaw) <= 1e-5 \
+		and eff_pos.distance_squared_to(_last_av_pos) <= 1e-8:
+		return
+
+	_av_pose_valid = true
+	_last_av_pos = eff_pos
+	_last_av_yaw = yaw
+	_last_av_seated = seated
+	_last_av_walk_blend = _walk_blend
+	_last_av_run_blend = _run_blend
 
 	var bob_amp: float = lerpf(0.015, 0.025, _run_blend)
 	var bob: float = 0.0 if seated else (cos(ph * 2.0) * 0.65 * bob_amp - 0.15 * bob_amp) * _walk_blend
@@ -985,18 +1050,32 @@ func trigger_interact(avatar: Dictionary, prompt: Dictionary) -> String:
 func _nearest_seat(p: Vector3) -> int:
 	# Trace above desks and chair backs, so walls and closed doors block seating.
 	var eye := p + Vector3.UP * 1.55
-	var best_r2 := 1.65 * 1.65
-	var best_idx := -1
-	var seat_cnt := _seat_x.size()
-	for i in seat_cnt:
-		if absf(_seat_floor_y[i] - p.y) > 0.42:
-			continue
-		var dx := p.x - _seat_x[i]
-		var dz := p.z - _seat_z[i]
-		var r2 := dx * dx + dz * dz
-		if r2 < best_r2 and physics.clear_sight(eye, Vector3(_seat_x[i], eye.y, _seat_z[i])):
-			best_r2 = r2
-			best_idx = i
+	var max_r: float = 1.65
+	var best_r2: float = max_r * max_r
+	var best_idx: int = -1
+	var fy0: int = int(floor((p.y - 0.43) * SEAT_GRID_INV_Y))
+	var fy1: int = int(floor((p.y + 0.43) * SEAT_GRID_INV_Y))
+	var gx0: int = int(floor((p.x - max_r) * SEAT_GRID_INV_XZ))
+	var gx1: int = int(floor((p.x + max_r) * SEAT_GRID_INV_XZ))
+	var gz0: int = int(floor((p.z - max_r) * SEAT_GRID_INV_XZ))
+	var gz1: int = int(floor((p.z + max_r) * SEAT_GRID_INV_XZ))
+	for fy in range(fy0, fy1 + 1):
+		for gx in range(gx0, gx1 + 1):
+			for gz in range(gz0, gz1 + 1):
+				var ck: int = _pack_seat_cell(fy, gx, gz)
+				if not _seat_grid.has(ck):
+					continue
+				var bucket: PackedInt32Array = _seat_grid[ck]
+				for bi in bucket.size():
+					var i: int = bucket[bi]
+					if absf(_seat_floor_y[i] - p.y) > 0.42:
+						continue
+					var dx: float = p.x - _seat_x[i]
+					var dz: float = p.z - _seat_z[i]
+					var r2: float = dx * dx + dz * dz
+					if r2 < best_r2 and physics.clear_sight(eye, Vector3(_seat_x[i], eye.y, _seat_z[i])):
+						best_r2 = r2
+						best_idx = i
 	return best_idx
 
 

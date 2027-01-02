@@ -112,7 +112,7 @@ var _hand_rects: Array[Rect2] = []
 
 func setup(font: Font) -> void:
 	_font = font
-	_ui_font = _create_ui_font()
+	_ui_font = font if font != null else ThemeDB.fallback_font
 	_load_textures()
 	_init_styles()
 	_theme = _build_fluent_theme()
@@ -414,21 +414,6 @@ func setup(font: Font) -> void:
 
 	resized.connect(_apply_panel_layout)
 	_apply_panel_layout()
-
-
-func _create_ui_font() -> Font:
-	var sf := SystemFont.new()
-	sf.font_names = PackedStringArray([
-		"Microsoft YaHei UI",
-		"Segoe UI Variable",
-		"Segoe UI",
-		"Noto Sans CJK SC",
-		"WenQuanYi Zen Hei",
-		"PingFang SC",
-		"Sans-Serif",
-	])
-	sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-	return sf
 
 
 func _make_sb(bg: Color, border: Color, bw: int, radius: int) -> StyleBoxFlat:

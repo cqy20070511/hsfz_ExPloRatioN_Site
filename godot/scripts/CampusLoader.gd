@@ -10,28 +10,36 @@ var glass_materials: Array[ShaderMaterial] = []
 var curtain_materials: Array[ShaderMaterial] = []
 var tiled_pbr_materials: Array[ShaderMaterial] = []
 var foliage_materials: Array[ShaderMaterial] = []
-var light_materials: Array[StandardMaterial3D] = []
+var light_materials: Array[Material] = []
 var screen_materials: Array[StandardMaterial3D] = []
 var bulletin_material: StandardMaterial3D = null
+var _night_off_min: Array[Vector4] = []
+var _night_off_max: Array[Vector4] = []
+var _night_off_count: int = 0
+var _night_off_loaded: bool = false
 var _water_shader_full: Shader = null
 var _water_shader_low: Shader = null
 var _water_low_mode: bool = false
+var _interior_mapping_enabled: bool = true
+var _parametric_lod_enabled: bool = true
+var _shadow_proxies_enabled: bool = true
 var dynamic_root: Node3D
 var dynamic_nodes_by_name: Dictionary = {}
 var avatar_node: Node3D
+var shell_root: Node3D = null
+var indoor_root: Node3D = null
 var reflection_probes: Array[ReflectionProbe] = []
 
 var _mat_meta: Dictionary = {}
 var _upgraded_materials: Dictionary = {}
 var _mat_slot_count: int = 0
 var _mat_cache_hits: int = 0
-var _is_baking_gi: bool = false
 var _avatar_shadows_state: int = -1
 var _warmup_root: Node3D = null
 var _warmup_frames: int = 0
 
 const TILED_GRID_FREQ := {
-	"stone": Vector2(6.0, 6.0),
+	"stone": Vector2(5.0, 5.0),
 	"terrazzo": Vector2(2.0, 2.0),
 	"ceramic": Vector2(24.0, 8.0),
 	"reeds": Vector2(20.0, 6.0),
@@ -61,7 +69,6 @@ const CONTACT_SHADOW_MATS := {
 
 
 func _ready() -> void:
-	_is_baking_gi = OS.get_cmdline_user_args().has("--bake-gi")
 	_load_materials_meta()
 	_build_campus()
 	_build_campus_trees()
@@ -104,14 +111,16 @@ func _build_campus() -> void:
 	_water_shader_full = load("res://shaders/water_planar.gdshader") as Shader
 	_water_shader_low = load("res://shaders/water_low.gdshader") as Shader
 	water_material = ShaderMaterial.new()
+	water_material.render_priority = -2
 	water_material.shader = _water_shader_low if _water_low_mode else _water_shader_full
 	water_material.set_shader_parameter("u_probe_pos", Vector3(0.0, 2.65, 0.0))
 	water_material.set_shader_parameter("u_box_min", Vector3(-26.5, -1.5, -36.5))
 	water_material.set_shader_parameter("u_box_max", Vector3(26.5, 400.0, 31.0))
-	water_material.set_shader_parameter("u_shallow_color", Color(0.46, 0.68, 0.50))
-	water_material.set_shader_parameter("u_deep_color", Color(0.24, 0.45, 0.31))
+	water_material.set_shader_parameter("u_shallow_color", Color(0.28, 0.48, 0.33))
+	water_material.set_shader_parameter("u_deep_color", Color(0.12, 0.26, 0.18))
 
 	jinde_water_material = ShaderMaterial.new()
+	jinde_water_material.render_priority = -2
 	jinde_water_material.shader = _water_shader_low if _water_low_mode else _water_shader_full
 	jinde_water_material.set_shader_parameter("u_probe_pos", Vector3(0.0, 1.45, 60.55))
 	jinde_water_material.set_shader_parameter("u_box_min", Vector3(-42.0, -1.0, 53.5))
@@ -123,8 +132,8 @@ func _build_campus() -> void:
 	const PARAM_BIN_PATH := "res://assets/campus/campus_param.bin"
 	if FileAccess.file_exists(PARAM_BIN_PATH):
 		var built := ParametricCampusBuilder.build(PARAM_BIN_PATH)
-		var shell_root := built["shell_root"] as Node3D
-		var indoor_root := built["indoor_root"] as Node3D
+		shell_root = built["shell_root"] as Node3D
+		indoor_root = built["indoor_root"] as Node3D
 		add_child(shell_root)
 		add_child(indoor_root)
 		_upgrade_materials_recursive(shell_root, "CampusShell")
@@ -194,10 +203,48 @@ func set_avatar_shadows(show_mesh: bool, allow_fp_shadow: bool = true) -> void:
 
 
 func set_interior_mapping_enabled(enabled: bool) -> void:
+	_interior_mapping_enabled = enabled
 	for gm: ShaderMaterial in glass_materials:
 		if gm != null:
 			var allow: bool = bool(gm.get_meta("allow_interior", false))
 			gm.set_shader_parameter("u_enable_interior", 1.0 if (enabled and allow) else 0.0)
+
+
+func is_interior_mapping_enabled() -> bool:
+	return _interior_mapping_enabled
+
+
+func set_parametric_lod_enabled(enabled: bool) -> void:
+	_parametric_lod_enabled = enabled
+	var target_bias: float = 1.0 if enabled else 1024.0
+	for grp: Node3D in [shell_root, indoor_root]:
+		if grp == null:
+			continue
+		for ch: Node in grp.get_children():
+			if ch is MeshInstance3D:
+				(ch as MeshInstance3D).lod_bias = target_bias
+
+
+func is_parametric_lod_enabled() -> bool:
+	return _parametric_lod_enabled
+
+
+func set_shadow_proxies_enabled(enabled: bool) -> void:
+	_shadow_proxies_enabled = enabled
+	if shell_root == null:
+		return
+	var proxy_grp: Node3D = shell_root.get_node_or_null("CampusShadowProxies") as Node3D
+	if proxy_grp != null:
+		proxy_grp.visible = enabled
+	for ch: Node in shell_root.get_children():
+		if ch is MeshInstance3D:
+			var mi: MeshInstance3D = ch as MeshInstance3D
+			if bool(mi.get_meta("has_shadow_proxy", false)):
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+
+func is_shadow_proxies_enabled() -> bool:
+	return _shadow_proxies_enabled
 
 
 func set_anti_tile_enabled(enabled: bool) -> void:
@@ -280,7 +327,7 @@ func _build_campus_trees() -> void:
 		var mesh_copy := src_mi.mesh.duplicate() as Mesh
 		for si in mesh_copy.get_surface_count():
 			var orig_mat := mesh_copy.surface_get_material(si)
-			if is_canopy and not _is_baking_gi and orig_mat is StandardMaterial3D:
+			if is_canopy and orig_mat is StandardMaterial3D:
 				_mat_slot_count += 1
 				var canopy_key := "tree_canopy_wind|" + mat_name
 				var canopy_mat: ShaderMaterial = null
@@ -336,7 +383,7 @@ func _build_campus_trees() -> void:
 			var mi := MeshInstance3D.new()
 			mi.mesh = mesh_copy
 			mi.transform = Transform3D(Basis(bx, by, bz), orig)
-			mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+			mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 			if is_branch:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.visibility_range_end = 42.0
@@ -349,12 +396,14 @@ func _build_campus_trees() -> void:
 				mi.visibility_range_end = 190.0
 				mi.visibility_range_end_margin = 16.0
 				mi.lod_bias = 0.65
+				mi.layers = 16 # Layer 5: excluded from RainShelter & RoofHeightBake
 			else:
 				var near_shadow: bool = Vector2(orig.x, orig.z).length() <= 95.0 or Vector2(orig.x - 76.0, orig.z - 28.0).length() <= 44.0
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if near_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.visibility_range_end = 195.0
 				mi.visibility_range_end_margin = 16.0
 				mi.lod_bias = 0.65
+				mi.layers = 16 # Layer 5: excluded from RainShelter & RoofHeightBake
 				if i < colors_list.size() and colors_list[i] is Array:
 					var c_arr: Array = colors_list[i]
 					if c_arr.size() >= 3:
@@ -390,6 +439,7 @@ func _is_indoor_classroom_door_name(n: String) -> bool:
 func _classify_dynamic_prop_ancestors(mi: Node) -> Dictionary:
 	var is_room_door: bool = false
 	var is_lift: bool = false
+	var is_banner: bool = false
 	var cur: Node = mi
 	while cur != null and cur != dynamic_root:
 		var nm: String = cur.name
@@ -397,8 +447,10 @@ func _classify_dynamic_prop_ancestors(mi: Node) -> Dictionary:
 			is_room_door = true
 		if nm.contains("电梯"):
 			is_lift = true
+		if nm.contains("毕业季 · 长联"):
+			is_banner = true
 		cur = cur.get_parent()
-	return {"is_room_door": is_room_door, "is_lift": is_lift}
+	return {"is_room_door": is_room_door, "is_lift": is_lift, "is_banner": is_banner}
 
 
 func _is_door_leaf_container_name(nm: String) -> bool:
@@ -443,42 +495,67 @@ func _collect_meshes(node: Node, out_dict: Dictionary) -> void:
 func _upgrade_materials_recursive(node: Node, bucket: String = "") -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
+		if bool(mi.get_meta("is_shadow_proxy", false)):
+			var sp_bt: int = int(mi.get_meta("cell_bucket", 1))
+			mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			mi.layers = 4 if sp_bt == 0 else 1
+			return
 		if mi.mesh != null:
+			var direct_mesh_bind: bool = (bucket == "CampusShell" or bucket == "CampusIndoor") and (mi.mesh is ArrayMesh)
+			var am_direct: ArrayMesh = (mi.mesh as ArrayMesh) if direct_mesh_bind else null
 			for si in mi.mesh.get_surface_count():
 				var mat := mi.get_active_material(si)
 				if mat == null:
 					continue
 				var upgraded := _upgrade_single_material(mat, mat.resource_name, bucket)
 				if upgraded != null:
-					mi.set_surface_override_material(si, upgraded)
+					if am_direct != null:
+						am_direct.surface_set_material(si, upgraded)
+					else:
+						mi.set_surface_override_material(si, upgraded)
 			# Water/mirror/transparent beams should not cast dark solid shadows
 			var s0 := mi.get_active_material(0)
 			if s0 == water_material and mi.name.contains("进德"):
-				mi.set_surface_override_material(0, jinde_water_material)
+				if am_direct != null:
+					am_direct.surface_set_material(0, jinde_water_material)
+				else:
+					mi.set_surface_override_material(0, jinde_water_material)
 				s0 = jinde_water_material
 			if bucket == "CampusShell":
 				var cb_shell: int = int(mi.get_meta("cell_bucket", 1))
+				var use_sh_proxy: bool = bool(mi.get_meta("has_shadow_proxy", false))
 				if cb_shell == 0 or mi.name == "场地":
 					mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
-					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if use_sh_proxy else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 					mi.layers = 4 # Flat campus ground slab excluded from under-water reflection camera
+				elif cb_shell == 8:
+					mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 				elif cb_shell == 3:
-					mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+					mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					mi.visibility_range_end = 90.0
 					mi.visibility_range_end_margin = 10.0
 				elif cb_shell == 7:
-					mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+					var is_lt_cell: bool = _mesh_has_only_light_surfaces(mi)
+					mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED if (is_lt_cell or mi.name.begins_with("ExtSign_") or mi.name.begins_with("NoShadUnlit_")) else GeometryInstance3D.GI_MODE_DYNAMIC
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					if mi.name.begins_with("InSign_"):
+						mi.visibility_range_end = 36.0
+						mi.visibility_range_end_margin = 4.0
+					elif mi.name.begins_with("ShellNoShad_In_"):
+						mi.visibility_range_end = 48.0
+						mi.visibility_range_end_margin = 6.0
 				elif cb_shell == 4:
 					mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				else:
 					mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
-					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if use_sh_proxy else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			elif bucket == "CampusIndoor":
 				var cb_ind: int = int(mi.get_meta("cell_bucket", 2))
-				mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+				mi.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.layers = 8 # Layer 4: visible to main & mirror cams
 				if cb_ind == 5:
@@ -495,11 +572,12 @@ func _upgrade_materials_recursive(node: Node, bucket: String = "") -> void:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.layers = 2 # Excluded from planar mirror & water cubemap bake cameras
 			elif bucket == "DynamicProps":
-				mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-				mi.layers = 8 # Keep moving props off Layer 1 so RainShelter heightfield never re-bakes per frame
 				var dp_info: Dictionary = _classify_dynamic_prop_ancestors(mi)
 				var is_room_door: bool = bool(dp_info["is_room_door"])
 				var is_lift: bool = bool(dp_info["is_lift"])
+				var is_banner: bool = bool(dp_info["is_banner"])
+				mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED if is_banner else GeometryInstance3D.GI_MODE_DYNAMIC
+				mi.layers = 8 # Keep moving props off Layer 1 so RainShelter heightfield never re-bakes per frame
 				var only_non_shadow: bool = is_room_door or _mesh_has_only_non_shadow_surfaces(mi)
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if only_non_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 				if is_room_door and not is_lift:
@@ -507,6 +585,48 @@ func _upgrade_materials_recursive(node: Node, bucket: String = "") -> void:
 					mi.visibility_range_end_margin = 5.0
 	for c in node.get_children():
 		_upgrade_materials_recursive(c, bucket)
+
+
+func _ensure_night_off_boxes() -> void:
+	if _night_off_loaded:
+		return
+	_night_off_loaded = true
+	_night_off_min.clear()
+	_night_off_max.clear()
+	_night_off_count = 0
+	var boxes_var: Variant = []
+	for path: String in ["res://assets/data/campus_data.json", "res://assets/data/bake_luminaires.json"]:
+		if not FileAccess.file_exists(path):
+			continue
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if parsed is Dictionary:
+			var pd: Dictionary = parsed
+			if pd.has("night_off_boxes") and pd["night_off_boxes"] is Array:
+				boxes_var = pd["night_off_boxes"]
+				break
+	var raw_boxes: Array = boxes_var if boxes_var is Array else []
+	for item_var in raw_boxes:
+		if _night_off_count >= 32:
+			break
+		if item_var is Array:
+			var b: Array = item_var
+			if b.size() >= 6:
+				_night_off_min.append(Vector4(float(b[0]), float(b[1]), float(b[2]), 0.0))
+				_night_off_max.append(Vector4(float(b[3]), float(b[4]), float(b[5]), 0.0))
+				_night_off_count += 1
+	while _night_off_min.size() < 32:
+		_night_off_min.append(Vector4.ZERO)
+		_night_off_max.append(Vector4.ZERO)
+
+
+func _mesh_has_only_light_surfaces(mi: MeshInstance3D) -> bool:
+	if mi.mesh == null or mi.mesh.get_surface_count() == 0:
+		return false
+	for si in mi.mesh.get_surface_count():
+		var m := mi.get_active_material(si)
+		if m != null and not light_materials.has(m):
+			return false
+	return true
 
 
 func _mesh_has_only_non_shadow_surfaces(mi: MeshInstance3D) -> bool:
@@ -520,6 +640,24 @@ func _mesh_has_only_non_shadow_surfaces(mi: MeshInstance3D) -> bool:
 				continue
 		return false
 	return true
+
+
+func _wet_profile_for_material(mat_name: String) -> Vector4:
+	match mat_name:
+		"stone", "jindeStone", "granite", "terrazzo":
+			return Vector4(1.0, 1.0, 1.0, 0.40)
+		"track":
+			return Vector4(0.90, 0.90, 0.65, 0.0)
+		"floor":
+			return Vector4(0.85, 0.90, 0.70, 0.0)
+		"grass":
+			return Vector4(0.55, 0.28, 0.0, 0.0)
+		"ceramic", "tiles", "reeds", "mosaic", "plaster":
+			return Vector4(0.65, 0.45, 0.0, 0.55)
+		"食堂 · 灰麻地砖", "宿舍 · 釉面地砖":
+			return Vector4(0.0, 0.0, 0.0, 0.0)
+		_:
+			return Vector4(0.75, 0.70, 0.50, 0.35)
 
 
 func _upgrade_single_material(mat: Material, mat_name: String, bucket: String = "") -> Material:
@@ -549,7 +687,7 @@ func _upgrade_single_material(mat: Material, mat_name: String, bucket: String = 
 		return mirror_material
 
 	# Library East Curtain Wall: replace flat painted fake-reflection texture with physical Fresnel curtain glass
-	if not _is_baking_gi and mat_name == "West curtain • exterior":
+	if mat_name == "West curtain • exterior":
 		var cw_key := "curtain_wall|" + mat_name
 		if _upgraded_materials.has(cw_key):
 			_mat_cache_hits += 1
@@ -561,7 +699,7 @@ func _upgrade_single_material(mat: Material, mat_name: String, bucket: String = 
 		return cm
 
 	# Only opaque exterior facade glass uses campus_glass.gdshader (preserves per-window vertex colors)
-	if not _is_baking_gi and is_ext_win and not is_trans and not mat_name.contains("奖杯") and not mat_name.contains("透明篮板"):
+	if is_ext_win and not is_trans and not mat_name.contains("奖杯") and not mat_name.contains("透明篮板"):
 		var is_dyn := (bucket == "DynamicProps")
 		var ext_key := ("ext_win_dyn|" if is_dyn else "ext_win_opaque|") + mat_name
 		if _upgraded_materials.has(ext_key):
@@ -583,8 +721,8 @@ func _upgrade_single_material(mat: Material, mat_name: String, bucket: String = 
 	var nrm_id := sm_in.normal_texture.get_rid().get_id() if sm_in.normal_texture != null else 0
 	var orm_id := sm_in.roughness_texture.get_rid().get_id() if sm_in.roughness_texture != null else 0
 
-	# Use anti-moiré / anti-tile architectural shader during normal runtime (keep StandardMaterial3D for VoxelGI bake)
-	if not _is_baking_gi and not is_unlit and not is_trans and not is_alpha_test and not is_foliage and not is_bark and (TILED_GRID_FREQ.has(mat_name) or is_anti_tile) and sm_in.albedo_texture != null:
+	# Use anti-moiré / anti-tile architectural shader (fully compatible with LightmapGI)
+	if not is_unlit and not is_trans and not is_alpha_test and not is_foliage and not is_bark and (TILED_GRID_FREQ.has(mat_name) or is_anti_tile) and sm_in.albedo_texture != null:
 		var tkey := "tiled|%s|%s|%d|%d|%d" % [mat_name, sm_in.albedo_color.to_html(true), alb_id, nrm_id, orm_id]
 		if _upgraded_materials.has(tkey):
 			_mat_cache_hits += 1
@@ -609,8 +747,12 @@ func _upgrade_single_material(mat: Material, mat_name: String, bucket: String = 
 			ngain = minf(ngain, 0.55)
 		tm.set_shader_parameter("u_normal_scale", ngain)
 		tm.set_meta("allow_anti_tile", allow_anti_tile)
+		tm.set_meta("mat_name", mat_name)
 		tm.set_shader_parameter("u_anti_tile", allow_anti_tile)
 		tm.set_shader_parameter("u_use_vcol", use_vcol)
+		tm.set_shader_parameter("u_wet_profile", _wet_profile_for_material(mat_name))
+		tm.set_shader_parameter("u_rain_wet", 0.0)
+		tm.set_shader_parameter("u_has_roof_map", false)
 		if not tiled_pbr_materials.has(tm):
 			tiled_pbr_materials.append(tm)
 		_upgraded_materials[tkey] = tm
@@ -641,22 +783,23 @@ func _upgrade_single_material(mat: Material, mat_name: String, bucket: String = 
 		_upgraded_materials[key] = sm
 		return sm
 
-	if is_light or mat_name == "教室 · 灯片与投影":
-		if _is_baking_gi:
-			# Enable physical emissive surface during VoxelGI offline bake so all
-			# corridor/classroom/canteen/dorm luminaires illuminate indoor spaces.
-			sm.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-			sm.emission_enabled = true
-			sm.emission = Color(1.0, 0.94, 0.82)
-			sm.emission_energy_multiplier = 4.2 if mat_name == "教室 · 灯片与投影" else 5.6
-		else:
-			sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			sm.emission_enabled = false
-			sm.albedo_color = Color(1.18, 1.18, 1.18, 1.0)
-			if not light_materials.has(sm):
-				light_materials.append(sm)
-		_upgraded_materials[key] = sm
-		return sm
+	if is_light or mat_name in ["light", "light_corr", "light_outdoor", "教室 · 灯片与投影"]:
+		_ensure_night_off_boxes()
+		var lsm := ShaderMaterial.new()
+		lsm.shader = load("res://shaders/campus_light_panel.gdshader")
+		var lcat: String = "outdoor" if mat_name == "light_outdoor" else ("corr" if mat_name == "light_corr" else "indoor")
+		lsm.set_meta("light_cat", lcat)
+		lsm.set_shader_parameter("u_albedo_color", Color(1.18, 1.18, 1.18, 1.0))
+		lsm.set_shader_parameter("u_use_vcol", use_vcol)
+		lsm.set_shader_parameter("u_day_scale", 1.0)
+		lsm.set_shader_parameter("u_night", 0.0)
+		lsm.set_shader_parameter("u_off_count", _night_off_count if lcat == "indoor" else 0)
+		lsm.set_shader_parameter("u_off_min", _night_off_min)
+		lsm.set_shader_parameter("u_off_max", _night_off_max)
+		if not light_materials.has(lsm):
+			light_materials.append(lsm)
+		_upgraded_materials[key] = lsm
+		return lsm
 
 	# Transparent architectural glazing (liftGlass, glazing, jindeGlass, stairGlass, canteen glass, backboard, trophy glass, clear doors)
 	if (is_ext_win and is_trans) or mat_name == "West curtain • clear":
@@ -668,6 +811,12 @@ func _upgrade_single_material(mat: Material, mat_name: String, bucket: String = 
 		sm.roughness = 0.07
 		sm.metallic = 0.14
 		sm.albedo_color.a = 0.16 if mat_name.contains("奖杯") else clampf(float(c_arr[3]), 0.08, 0.48)
+		if mat_name == "jindeGlass":
+			sm.metallic = 0.0
+			sm.roughness = 0.045
+			sm.metallic_specular = 0.42
+			sm.vertex_color_use_as_albedo = false
+			sm.albedo_color = Color(0.88, 0.92, 0.94, 0.08)
 		_upgraded_materials[key] = sm
 		return sm
 
@@ -715,7 +864,10 @@ func _upgrade_single_material(mat: Material, mat_name: String, bucket: String = 
 		bulletin_material = sm
 
 	# Keep high-metalness sculptures crisp & bright under probes/sky
-	if not is_unlit and sm.metallic > 0.5 and sm.roughness < 0.45:
+	if mat_name == "jindeFrame":
+		sm.roughness = 0.42
+		sm.metallic = 0.55
+	elif not is_unlit and sm.metallic > 0.5 and sm.roughness < 0.45:
 		sm.roughness = maxf(sm.roughness, 0.18)
 
 	_upgraded_materials[key] = sm
@@ -760,8 +912,8 @@ func _build_reflection_probes() -> void:
 	# outdoor box-projected probes extend to y>=44 m so upper-floor windows retain open sky headroom.
 	var specs := [
 		["ProbePond", Vector3(0.0, 22.0, 0.0), Vector3(52.0, 48.0, 68.0), Vector3(0.0, -14.0, 0.0), true, 1.15, 3.0],
-		["ProbeJindeNorth", Vector3(0.0, 22.0, 31.5), Vector3(52.0, 48.0, 11.5), Vector3(0.0, -12.0, -4.5), true, 1.10, 2.0],
-		["ProbeForecourt", Vector3(0.0, 22.0, 77.5), Vector3(94.0, 48.0, 57.0), Vector3(0.0, -13.0, -9.5), true, 1.10, 3.0],
+		["ProbeJindeNorth", Vector3(0.0, 22.0, 31.5), Vector3(56.0, 48.0, 12.0), Vector3(0.0, -12.0, -4.5), true, 1.10, 2.0],
+		["ProbeForecourt", Vector3(0.0, 22.0, 78.1), Vector3(94.0, 48.0, 55.8), Vector3(0.0, -13.0, -9.5), true, 1.10, 3.0],
 		["ProbeGewuCourt", Vector3(0.0, 22.0, -33.5), Vector3(52.0, 48.0, 17.0), Vector3(0.0, -13.0, 3.5), true, 1.12, 2.5],
 		["ProbeTrackField", Vector3(5.0, 24.0, -108.0), Vector3(134.0, 56.0, 92.0), Vector3(-5.0, -14.0, 0.0), false, 1.08, 5.0],
 		["ProbeEastRoad", Vector3(68.5, 22.0, -17.0), Vector3(39.0, 48.0, 92.0), Vector3(-8.5, -13.0, 5.0), true, 1.10, 3.0],
@@ -783,6 +935,15 @@ func _build_reflection_probes() -> void:
 		["ProbeCanteenInterior", Vector3(112.0, 6.0, -84.0), Vector3(46.0, 12.0, 38.0), Vector3(4.0, -3.0, -2.0), false, 0.85, 1.5],
 		["ProbeHfiInterior", Vector3(138.0, 7.0, 30.0), Vector3(74.0, 14.0, 15.0), Vector3(-18.0, -4.0, 0.0), false, 0.80, 1.5],
 		["ProbeGymInterior", Vector3(-84.0, 12.0, -42.0), Vector3(48.0, 26.0, 62.0), Vector3(0.0, -5.0, 6.0), false, 0.85, 2.0],
+		["ProbeJindeInterior", Vector3(0.0, 12.5, 43.75), Vector3(64.0, 25.0, 12.5), Vector3(0.0, -6.7, -5.17), false, 0.65, 1.5],
+		["ProbeJinde2FWestOffice", Vector3(-22.0, 5.85, 44.55), Vector3(20.2, 3.70, 9.85), Vector3(0.0, 0.20, 0.0), true, 0.72, 0.25],
+		["ProbeJinde2FMath1", Vector3(-6.0, 5.85, 44.55), Vector3(12.2, 3.70, 9.85), Vector3(0.0, 0.20, 0.0), true, 0.72, 0.25],
+		["ProbeJinde2FMath2", Vector3(6.0, 5.85, 44.55), Vector3(12.2, 3.70, 9.85), Vector3(0.0, 0.20, 0.0), true, 0.72, 0.25],
+		["ProbeJinde2FEastOffice", Vector3(22.0, 5.85, 44.55), Vector3(20.2, 3.70, 9.85), Vector3(0.0, 0.20, 0.0), true, 0.72, 0.25],
+		["ProbeJinde5FWestOffice", Vector3(-22.0, 18.00, 44.55), Vector3(20.2, 3.70, 9.85), Vector3(0.0, 0.20, 0.0), true, 0.72, 0.25],
+		["ProbeJinde5FPhysMech", Vector3(-6.0, 18.00, 44.55), Vector3(12.2, 3.70, 9.85), Vector3(0.0, 0.20, 0.0), true, 0.72, 0.25],
+		["ProbeJinde5FPhysElec", Vector3(6.0, 18.00, 44.55), Vector3(12.2, 3.70, 9.85), Vector3(0.0, 0.20, 0.0), true, 0.72, 0.25],
+		["ProbeJinde5FEastOffice", Vector3(22.0, 18.00, 44.55), Vector3(20.2, 3.70, 9.85), Vector3(0.0, 0.20, 0.0), true, 0.72, 0.25],
 	]
 	for idx in specs.size():
 		var sp: Array = specs[idx]
@@ -804,8 +965,23 @@ func _build_reflection_probes() -> void:
 		reflection_probes.append(rp)
 
 
+func upgrade_external_mesh_materials(root: Node, bucket: String = "CampusShell") -> void:
+	if root is MeshInstance3D:
+		var mi := root as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var mat: Material = mi.get_active_material(si)
+				if mat == null:
+					continue
+				var upgraded: Material = _upgrade_single_material(mat, mat.resource_name, bucket)
+				if upgraded != null:
+					mi.set_surface_override_material(si, upgraded)
+	for c in root.get_children():
+		upgrade_external_mesh_materials(c, bucket)
+
+
 func _start_shader_warmup() -> void:
-	if DisplayServer.get_name() == "headless" or _is_baking_gi or OS.get_cmdline_user_args().has("--physics-test"):
+	if DisplayServer.get_name() == "headless" or OS.get_cmdline_user_args().has("--physics-test"):
 		set_process(false)
 		return
 	var seen := {}

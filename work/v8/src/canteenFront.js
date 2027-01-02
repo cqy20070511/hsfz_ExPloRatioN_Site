@@ -9,7 +9,9 @@ export function canteenFront(w) {
   // The approach ends at the much lighter tiled portico. The continuous
   // slab behind its columns meets the ground-floor opening at z=13.5.
   box(0,.026,31,10.5,.072,24.28,'#797672','granite')
-  box(2.25,.054,16.25,16.54,.03,5.5,'#e3d2b7','stone')
+  box(2.25,.054,16.475,16.54,.03,5.05,'#e3d2b7','stone')
+  box(-5.11,.054,13.725,1.82,.03,.45,'#e3d2b7','stone')
+  box(7.36,.054,13.725,6.32,.03,.45,'#e3d2b7','stone')
   box(-.6,.072,17.27,1.73,.009,2.94,'#c3938f','runner')
   box(-4,6.025,16.16,21.2,4.53,5.32,cream)
   w.hit(-4,5.97,16.16,21.2,4.64,5.32)

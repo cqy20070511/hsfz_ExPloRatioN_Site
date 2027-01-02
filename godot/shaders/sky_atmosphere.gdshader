@@ -102,9 +102,9 @@ vec4 march_clouds(vec3 dir, vec3 sun_dir, float t, vec2 sky_uv) {
 
 		vec3 c_sun = mix(vec3(1.55, 1.48, 1.38), vec3(2.25, 0.96, 0.42), u_dusk);
 		vec3 c_amb = mix(vec3(0.36, 0.49, 0.74), vec3(0.30, 0.23, 0.34), u_dusk);
-		c_sun = mix(c_sun, vec3(0.36, 0.41, 0.48), u_rain);
+		c_sun = mix(c_sun, vec3(0.48, 0.54, 0.63), u_rain);
 		c_amb = mix(c_amb, vec3(0.12, 0.15, 0.19), u_rain);
-		c_sun = mix(c_sun, vec3(0.026, 0.034, 0.052), u_night);
+		c_sun = mix(c_sun, vec3(0.050, 0.068, 0.105), u_night);
 		c_amb = mix(c_amb, vec3(0.009, 0.013, 0.024), u_night);
 
 		for (int i = 0; i < 16; i++) {
@@ -189,16 +189,31 @@ vec3 eval_atmosphere(vec3 dir, vec3 sun_dir) {
 	vec3 col_rain = mix(rain_zenith, rain_horizon, pow(1.0 - up, 2.4));
 	col = mix(col, col_rain, u_rain * (1.0 - u_night * 0.6));
 
+	// Daytime rain cloud-diffused solar bright zone (soft silver sky gradient for overcast & pond ripples)
+	float rain_day = u_rain * (1.0 - smoothstep(0.20, 0.75, u_night));
+	if (rain_day > 0.01) {
+		float rain_glow = hg_phase(cos_s, 0.56) * 0.24 + pow(max(0.0, cos_s), 3.2) * 0.15;
+		col += vec3(0.42, 0.47, 0.55) * rain_glow * rain_day * smoothstep(-0.04, 0.22, mu);
+	}
+
 	// Urban Guangzhou night skyglow
 	vec3 night_zenith = vec3(0.006, 0.010, 0.022);
 	vec3 night_horizon = mix(vec3(0.020, 0.025, 0.040), vec3(0.028, 0.027, 0.032), u_rain);
 	vec3 col_night = mix(night_zenith, night_horizon, pow(1.0 - up, 2.5));
 	col = mix(col, col_night, u_night);
 
+	// Lunar Mie aureole & atmospheric halo (natural night sky gradient & pond ripple sheen)
+	float moon_sky_vis = smoothstep(0.30, 0.85, u_night) * smoothstep(-0.02, 0.16, mu);
+	if (moon_sky_vis > 0.01) {
+		float lunar_halo = hg_phase(cos_s, 0.65) * 0.042 + pow(max(0.0, cos_s), 5.0) * 0.020;
+		col += vec3(0.18, 0.25, 0.38) * lunar_halo * moon_sky_vis;
+	}
+
 	// Below-horizon ground bounce
 	if (dir.y < 0.0) {
 		float down = smoothstep(0.0, 0.22, -dir.y);
-		vec3 gnd = mix(vec3(0.14, 0.16, 0.15), vec3(0.007, 0.009, 0.014), u_night);
+		vec3 day_gnd = mix(vec3(0.24, 0.23, 0.20), vec3(0.14, 0.16, 0.15), u_rain);
+		vec3 gnd = mix(day_gnd, vec3(0.007, 0.009, 0.014), u_night);
 		gnd = mix(gnd, vec3(0.12, 0.09, 0.08), u_dusk * 0.5);
 		col = mix(col, gnd, down);
 	}
@@ -248,14 +263,58 @@ void sky() {
 
 		vec4 cld = QUARTER_RES_COLOR;
 
-		// Limb-darkened sun disk occluded by cloud transmittance
+		// Limb-darkened sun disk occluded by cloud transmittance (perceptual angular scale + chord-angle AA)
 		if (u_night < 0.8 && u_rain < 0.75) {
 			float cos_s = dot(dir, sun_dir);
-			float sun_edge = smoothstep(0.99945, 0.99972, cos_s);
-			if (sun_edge > 0.0) {
-				vec3 sun_col = mix(vec3(14.0, 12.6, 10.2), vec3(18.0, 7.2, 2.6), u_dusk);
-				float sun_occ = 1.0 - clamp(cld.a * 0.96, 0.0, 1.0);
-				col += sun_col * sun_edge * sun_occ * (1.0 - u_rain) * (1.0 - u_night);
+			if (cos_s > 0.94) {
+				float sun_angle = 2.0 * asin(clamp(0.5 * length(dir - sun_dir), 0.0, 1.0));
+				float radius = mix(radians(1.55), radians(1.95), u_dusk);
+				float aa = max(fwidth(sun_angle), 0.00035);
+				float sun_edge = 1.0 - smoothstep(radius - aa, radius + aa, sun_angle);
+				if (sun_edge > 0.0) {
+					float r_norm = clamp(sun_angle / max(radius, 1e-4), 0.0, 1.0);
+					float sun_limb = pow(clamp(1.0 - r_norm * r_norm, 0.0, 1.0), 0.35);
+					vec3 sun_col = mix(vec3(13.5, 12.2, 9.8), vec3(17.5, 7.0, 2.6), u_dusk) * (0.65 + 0.35 * sun_limb);
+					float sun_occ = 1.0 - clamp(cld.a * 0.96, 0.0, 1.0);
+					col += sun_col * sun_edge * sun_occ * (1.0 - u_rain) * (1.0 - u_night);
+				}
+			}
+		}
+
+		// Daytime heavy-rain translucent cloud-diffused solar glow
+		if (u_night < 0.45 && u_rain >= 0.70 && dir.y > 0.02) {
+			float cos_r = dot(dir, sun_dir);
+			if (cos_r > 0.90) {
+				float r_angle = 2.0 * asin(clamp(0.5 * length(dir - sun_dir), 0.0, 1.0));
+				float rain_cld_glow = exp(-r_angle / radians(5.5)) * (0.28 + 0.72 * (1.0 - cld.a * 0.68));
+				cld.rgb += vec3(0.16, 0.19, 0.23) * rain_cld_glow * smoothstep(0.65, 0.90, u_rain);
+			}
+		}
+
+		// Cloud-veiled moon disk & translucent wet-cloud lunar corona
+		if (u_night > 0.45 && dir.y > 0.02) {
+			float cos_m = dot(dir, sun_dir);
+			if (cos_m > 0.90) {
+				float moon_angle = 2.0 * asin(clamp(0.5 * length(dir - sun_dir), 0.0, 1.0));
+				float m_rad = radians(1.50);
+				float m_aa = max(fwidth(moon_angle), 0.00035);
+				float m_disk = 1.0 - smoothstep(m_rad - m_aa, m_rad + m_aa, moon_angle);
+				float night_w = smoothstep(0.45, 0.90, u_night);
+				if (m_disk > 0.0) {
+					vec3 m_up = abs(sun_dir.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+					vec3 m_rt = normalize(cross(m_up, sun_dir));
+					vec3 m_uv_up = cross(sun_dir, m_rt);
+					vec2 d_uv = vec2(dot(dir - sun_dir, m_rt), dot(dir - sun_dir, m_uv_up)) / max(m_rad, 1e-4);
+					float limb = sqrt(clamp(1.0 - dot(d_uv, d_uv) * 0.78, 0.12, 1.0));
+					float mare1 = sin(d_uv.x * 2.4 + 0.6) * cos(d_uv.y * 2.1 - 0.3);
+					float mare2 = sin(d_uv.x * 5.3 - d_uv.y * 3.7 + 1.4) * 0.45;
+					float mare = clamp(0.82 + 0.18 * (mare1 + mare2), 0.62, 1.0);
+					float cld_veil = pow(clamp(1.0 - cld.a * 1.05, 0.0, 1.0), 1.55);
+					vec3 moon_rgb = vec3(0.24, 0.28, 0.36) * (1.0 - u_rain * 0.42) * limb * mare;
+					col += moon_rgb * m_disk * cld_veil * night_w;
+				}
+				float through_cld = exp(-moon_angle / radians(3.6)) * (0.18 + 0.82 * (1.0 - cld.a * 0.72)) * cld.a;
+				cld.rgb += vec3(0.034, 0.048, 0.074) * through_cld * night_w;
 			}
 		}
 

@@ -4,6 +4,7 @@ render_mode depth_draw_opaque, cull_disabled;
 uniform float u_night = 0.0;
 uniform float u_dusk = 0.0;
 uniform float u_rain = 0.0;
+uniform float u_rain_streaks = 1.0;
 uniform float u_enable_interior = 1.0;
 
 varying vec3 v_world_pos;
@@ -91,8 +92,8 @@ void fragment() {
 	float grime_lo = vnoise2(vec2(facade_u, facade_v) * 0.55 + vec2(3.1, 9.7));
 	float grime_hi = view_dist < 48.0 ? vnoise2(vec2(facade_u, facade_v) * 1.85 + vec2(14.2, 2.3)) : 0.5;
 	float sill_dust = pow(1.0 - pane_uv.y, 6.0) * 0.032 * is_vertical;
-	float rain_streak = (u_rain > 0.01 && view_dist < 48.0) ? vnoise2(vec2(facade_u * 8.5, facade_v * 1.35 + p_h1 * 3.0)) : 0.0;
-	float rain_wet = u_rain * smoothstep(0.42, 0.78, rain_streak);
+	float rain_streak = (u_rain > 0.01 && u_rain_streaks > 0.01 && view_dist < 48.0) ? vnoise2(vec2(facade_u * 8.5, facade_v * 1.35 + p_h1 * 3.0)) : 0.0;
+	float rain_wet = u_rain * u_rain_streaks * smoothstep(0.42, 0.78, rain_streak);
 
 	float rough = 0.032 + (p_h2 - 0.5) * 0.016 + (grime_lo * 0.6 + grime_hi * 0.4) * 0.024 + sill_dust;
 	rough = mix(rough, 0.016, rain_wet * 0.75);
@@ -167,9 +168,22 @@ void fragment() {
 		}
 		float is_lit = step(lit_thresh, h3);
 
+		// Real world bounds of lightwells.js corner() windows (East/West wings, 2F-6F)
+		bool is_corner_transit = (
+			abs(v_world_pos.x) > 20.0 && abs(v_world_pos.x) < 25.2 &&
+			v_world_pos.z > 13.2 && v_world_pos.z < 19.8
+		);
+		if (is_corner_transit && u_night > 0.35) {
+			int c_fl = int(floor((v_world_pos.y - 4.14) / 4.05));
+			bool bay4_lit = (v_world_pos.x > 0.0) ? (c_fl == 0 || c_fl == 3 || c_fl == 4) : (c_fl == 3 || c_fl == 4);
+			is_lit = bay4_lit ? 1.0 : 0.0;
+		}
+
 		// Realistic fixture color temperature per archetype
 		vec3 lamp_tint = mix(vec3(1.16, 0.96, 0.68), vec3(1.02, 0.99, 0.90), h2); // evening study classroom
-		if (arch == 1) {
+		if (is_corner_transit) {
+			lamp_tint = mix(vec3(1.00, 0.96, 0.89), vec3(0.96, 0.95, 0.91), h2);
+		} else if (arch == 1) {
 			lamp_tint = mix(vec3(1.14, 0.92, 0.66), vec3(0.98, 0.97, 0.94), h2);
 		} else if (arch == 2) {
 			lamp_tint = mix(vec3(1.22, 0.84, 0.46), vec3(1.12, 0.92, 0.68), h2);
@@ -180,7 +194,7 @@ void fragment() {
 		// Distance early-out: skip 3D Interior Mapping ray-box & details beyond 78 m
 		float im_fade = 1.0 - smoothstep(55.0, 78.0, view_dist);
 		vec3 far_day = vec3(0.09, 0.10, 0.11) * mix(1.0, 0.78, u_rain) + lamp_tint * (0.14 * is_lit * (0.45 + 0.55 * u_rain));
-		vec3 far_night = mix(vec3(0.012, 0.019, 0.038), lamp_tint * 0.58, is_lit);
+		vec3 far_night = mix(vec3(0.012, 0.019, 0.038), lamp_tint * (is_corner_transit ? 0.14 : 0.28), is_lit);
 		vec3 far_interior = mix(far_day, far_night, night_amt);
 		vec3 interior = far_interior;
 
@@ -321,10 +335,13 @@ void fragment() {
 			vec3 day_lit_add = (room_col * 0.13 + vec3(0.28) * emissive_lamp) * lamp_tint * is_lit * (0.45 + 0.55 * u_rain);
 			vec3 day_room = (day_ambient + day_lit_add) * corner_ao;
 
-			// Night / Dusk interior: deep cool unlit rooms vs warm glowing lit rooms
+			// Night / Dusk interior: deep cool unlit rooms vs calibrated warm lit rooms
 			vec3 night_unlit = room_col * vec3(0.012, 0.020, 0.042) * (0.5 + 0.5 * depth_fade);
-			vec3 night_lit = room_col * lamp_tint * (0.44 + 0.50 * depth_fade) + lamp_tint * emissive_lamp * 1.75;
+			vec3 night_lit = room_col * lamp_tint * (0.24 + 0.28 * depth_fade) + lamp_tint * emissive_lamp * 1.15;
 			night_lit += vec3(0.35, 0.58, 0.95) * desk_accent * 0.65;
+			if (is_corner_transit) {
+				night_lit *= 0.45;
+			}
 			vec3 night_room = mix(night_unlit, night_lit, is_lit) * corner_ao;
 
 			vec3 near_interior = mix(day_room, night_room, night_amt);
@@ -343,7 +360,7 @@ void fragment() {
 				float slat_aa = 1.0 - smoothstep(0.008, 0.036, fwidth(uv_w.y));
 				float slat = 1.0 - 0.18 * slat_aa * (0.5 + 0.5 * sin(uv_w.y * 92.0));
 				vec3 blind_day = fab_tint * (0.24 + 0.09 * is_lit) * slat;
-				vec3 blind_night = fab_tint * mix(vec3(0.014, 0.022, 0.045), lamp_tint * 0.58, is_lit) * slat;
+				vec3 blind_night = fab_tint * mix(vec3(0.014, 0.022, 0.045), lamp_tint * (is_corner_transit ? 0.15 : 0.28), is_lit) * slat;
 				near_interior = mix(near_interior, mix(blind_day, blind_night, night_amt), blind_mask * 0.94);
 			} else if (treat_r < 0.70) {
 				// Left / right fabric curtains with anti-aliased vertical pleats
@@ -361,14 +378,14 @@ void fragment() {
 				float pleat_aa = 1.0 - smoothstep(0.010, 0.045, fwidth(uv_w.x));
 				float pleat = 0.86 + 0.14 * pleat_aa * sin(uv_w.x * 52.0 + h2 * 6.283);
 				vec3 curt_day = fab_tint * (0.22 + 0.07 * is_lit) * pleat;
-				vec3 curt_night = fab_tint * mix(vec3(0.014, 0.022, 0.045), lamp_tint * 0.52, is_lit) * pleat;
+				vec3 curt_night = fab_tint * mix(vec3(0.014, 0.022, 0.045), lamp_tint * (is_corner_transit ? 0.14 : 0.26), is_lit) * pleat;
 				near_interior = mix(near_interior, mix(curt_day, curt_night, night_amt), c_mask * 0.92);
 			} else if (treat_r < 0.80) {
 				// Translucent closed shade / sheer drape (glows softly when backlit at night)
 				float pleat_aa = 1.0 - smoothstep(0.012, 0.050, fwidth(uv_w.x));
 				float sheer = 0.92 + 0.08 * pleat_aa * sin(uv_w.x * 38.0 + h1 * 6.283);
 				vec3 sheer_day = fab_tint * 0.21 * sheer;
-				vec3 sheer_night = fab_tint * mix(vec3(0.016, 0.024, 0.048), lamp_tint * 0.62, is_lit) * sheer;
+				vec3 sheer_night = fab_tint * mix(vec3(0.016, 0.024, 0.048), lamp_tint * (is_corner_transit ? 0.16 : 0.30), is_lit) * sheer;
 				near_interior = mix(near_interior, mix(sheer_day, sheer_night, night_amt), 0.78);
 			}
 

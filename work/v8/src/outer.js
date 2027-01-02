@@ -1,3 +1,4 @@
+import * as T from 'three'
 import {dezheng} from './dezheng.js'
 import {meadow} from './meadow.js'
 import {international} from './hfi.js'
@@ -67,7 +68,8 @@ export function outer(w) {
       // Red running track, eight lanes, grass pitch and alternating mowing stripes
       // Use separate lane and grass surfaces so the overhead view stays stable.
       for (const s of sides) {
-        w.cyl(0,.018,42*s,36.56,36.56,.053,'#869957',96,'grass');
+        const semiGrass = new T.CylinderGeometry(36.56, 36.56, .053, 48, 1, false, s > 0 ? -PI / 2 : PI / 2, PI);
+        w.add(semiGrass, 0, .018, 42 * s, 1, 1, 1, '#869957', 0, 'grass');
         for(const [r,width,col] of [[40.23,7.42,'#bd584e'],[44.725,1.57,'#568981']]) {
           b(s*r,.021,0,width,.055,84,col,0,'track');
           for(let j=0;j<48;j++) {
@@ -469,9 +471,9 @@ export function outer(w) {
         else{fn(-6.19,25.12);fn(14.27,8.96)}
       }
       for(const s of sides)ends(s,(x,d)=>volume(x,s*30.54,d,11.91,7.92,brick))
-      wall(8.08,7.66,-30.54,3.46,8.50,7.92,brick,0,'tiles')
+      wall(8.08,7.66,-30.54,3.42,8.50,7.92,brick,0,'tiles')
       volume(-18.55,0,.4,11.91,53.16,brick)
-      piers(53.16,(z,d)=>volume(18.55,z,.4,11.91,d,brick))
+      piers(53.16,(z,d)=>volume(18.55,z,.4,3.23,d,brick))
       wall(18.55,7.57,0,.4,8.68,53.16,brick,0,'tiles')
       for (const s of sides) {
         wall(18.57*s,19.55,0,.36,15.3,69,brick,0,'tiles')
@@ -739,7 +741,7 @@ export function outer(w) {
             pane(0,y,18.06,17.26,1.78,.16,'#4c737e');
             b(0,y-1.05,18.29,18.69,.56,.71,'#daa98a');
             pane(20.03,y,0,.17,1.91,16.25,glass);
-            pane(9.56,y,0,.16,1.91,34.8,glass);
+            pane(9.56,y,0,.16,1.91,34.1,glass);
           }
           across(11,3.7,x=>b(x,31.36,9.21,.92,62.72,.47,W));
           across(6,3.39,x=>b(x,31.36,18.29,.74,62.71,.64,W));

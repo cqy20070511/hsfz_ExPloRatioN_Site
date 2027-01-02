@@ -34,6 +34,9 @@ export function vestibule(w){
     depthWrite:false,shininess:79,specular:0x929b9d
   })
   w.materials.jindeGlass.forceSinglePass=true
+  w.materials.jindeFrame=new T.MeshStandardMaterial({
+    name:'jindeFrame',vertexColors:true,roughness:.42,metalness:.55
+  })
   w.group('进德楼 · 首层穿堂')
   paving(w)
   ceiling(w)

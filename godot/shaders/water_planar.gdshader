@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, ambient_light_disabled;
+render_mode cull_disabled, unshaded;
 
 uniform samplerCube u_env_cube : filter_linear_mipmap;
 uniform bool u_has_cube = false;
@@ -7,7 +7,7 @@ uniform vec3 u_probe_pos = vec3(0.0, 2.65, 0.0);
 uniform vec3 u_box_min = vec3(-26.5, -1.5, -36.5);
 uniform vec3 u_box_max = vec3(26.5, 400.0, 31.0);
 
-uniform sampler2D u_screen_tex : hint_screen_texture, repeat_disable, filter_linear_mipmap;
+uniform sampler2D u_screen_tex : hint_screen_texture, repeat_disable, filter_linear;
 uniform sampler2D u_depth_tex : hint_depth_texture, repeat_disable, filter_nearest;
 
 uniform float u_rain = 0.0;
@@ -17,6 +17,9 @@ uniform int u_ssr_steps = 16;
 uniform float u_ssr_max_dist = 45.0;
 uniform vec3 u_deep_color : source_color = vec3(0.042, 0.095, 0.068);
 uniform vec3 u_shallow_color : source_color = vec3(0.115, 0.190, 0.132);
+uniform float u_body_light = 0.58;
+uniform vec3 u_body_tint = vec3(1.0, 1.0, 1.0);
+uniform float u_refl_gain = 0.86;
 
 varying vec3 v_world_pos;
 
@@ -117,6 +120,7 @@ void fragment() {
 	float px_span = length(fwidth(wp));
 	float rain_aa = 1.0 - smoothstep(0.035, 0.14, px_span);
 	float rain_fade = (1.0 - smoothstep(12.0, 34.0, view_dist)) * rain_aa;
+	float ripple_crest = 0.0;
 	if (u_rain > 0.05 && rain_fade > 0.01) {
 		float under_bridge = (1.0 - smoothstep(1.65, 2.05, abs(wp.x))) * (1.0 - smoothstep(10.8, 11.4, abs(wp.y)));
 		float shelter = 1.0 - under_bridge;
@@ -134,7 +138,9 @@ void fragment() {
 			if (u_rain_ripple_layers >= 4) {
 				r_off += rain_ring_layer(wp, t, 6.10, vec2(13.1, 6.7), 73.5, mat2(vec2(-0.259, 0.966), vec2(-0.966, -0.259))) * (0.08 * (1.0 - smoothstep(0.025, 0.09, px_span)));
 			}
-			w_norm = normalize(w_norm + vec3(r_off.x, 0.0, r_off.y) * u_rain * rain_fade * shelter);
+			float rip_amp = u_rain * rain_fade * shelter;
+			ripple_crest = clamp(length(r_off) * rip_amp * 1.35, 0.0, 1.0);
+			w_norm = normalize(w_norm + vec3(r_off.x, 0.0, r_off.y) * rip_amp * (1.0 + 0.24 * u_night));
 		}
 	}
 
@@ -186,11 +192,13 @@ void fragment() {
 		scene_under += vec3(0.18, 0.24, 0.20) * caus * c_mask * 0.22;
 	}
 
-	// Beer-Lambert spectral absorption (green transmits deepest, blue absorbs faster like a natural garden pond)
+	// Beer-Lambert spectral absorption for submerged scene; scalar scatter depth for water body
+	// (avoids 1.0 - transmit boosting red/blue over green and turning pond water milky cyan)
 	vec3 transmit = exp(-ray_dist * vec3(1.18, 0.62, 0.96));
+	float body_scatter = 1.0 - exp(-ray_dist * 0.95);
 	vec3 body_col = mix(u_shallow_color, u_deep_color, 1.0 - exp(-vert_depth * 1.15));
-	body_col *= mix(1.0, 0.06, u_night) * mix(1.0, 0.78, u_rain * 0.65);
-	vec3 underwater_col = scene_under * transmit + body_col * (vec3(1.0) - transmit);
+	body_col *= u_body_tint * u_body_light;
+	vec3 underwater_col = scene_under * transmit + body_col * body_scatter;
 
 	// 2. Offline-baked 4-weather 512x512 HDR Box-Projected Cubemap
 	vec3 cam_world = INV_VIEW_MATRIX[3].xyz;
@@ -202,23 +210,29 @@ void fragment() {
 	vec3 cube_col = mix(vec3(0.22, 0.27, 0.30), vec3(0.020, 0.026, 0.042), u_night);
 	if (u_has_cube) {
 		vec3 corr_dir = box_project_open_sky(v_world_pos, world_refl, u_probe_pos, u_box_min, u_box_max);
-		float rough_mip = mix(0.15, 0.95, u_rain * 0.65);
+		float rough_mip = mix(0.10, 0.52, u_rain * 0.65);
 		cube_col = textureLod(u_env_cube, corr_dir, rough_mip).rgb;
 	}
 
-	// 3. Refined 16-step Water-Only Mini-SSR (near-field bridge arch, balustrades & dynamic characters)
-	float ssr_dist_fade = 1.0 - smoothstep(u_ssr_max_dist * 0.65, u_ssr_max_dist, -VERTEX.z);
+	// 3. Distance-adaptive Water-Only Mini-SSR (reach-preserving step scaling + 3-step binary refine)
+	float view_z_dist = -VERTEX.z;
+	float ssr_dist_fade = 1.0 - smoothstep(u_ssr_max_dist * 0.65, u_ssr_max_dist, view_z_dist);
 	vec3 refl_col = cube_col;
-	if (ssr_dist_fade > 0.005) {
+	if (u_ssr_steps > 0 && ssr_dist_fade > 0.005) {
 		vec3 p0 = VERTEX;
 		vec3 r_vs = reflect(normalize(p0), n_vs);
 		if (r_vs.z < 0.42) {
 			float jitter = hash21(FRAGCOORD.xy);
-			float dt = 0.14 * (0.91 + 0.18 * jitter);
+			float min_far_steps = min(float(u_ssr_steps), 6.0);
+			float f_steps = mix(float(u_ssr_steps), min_far_steps, smoothstep(8.0, 34.0, view_z_dist));
+			int eff_steps = clamp(int(f_steps + jitter), 4, u_ssr_steps);
+			float reach_base = max(pow(1.26, float(u_ssr_steps)) - 1.0, 0.26);
+			float reach_eff = max(pow(1.26, f_steps) - 1.0, 0.26);
+			float dt = 0.14 * (reach_base / reach_eff) * (0.91 + 0.18 * jitter);
 			float t_prev = 0.05;
 			float t_curr = t_prev + dt;
 			for (int i = 0; i < 16; i++) {
-				if (i >= u_ssr_steps) {
+				if (i >= eff_steps) {
 					break;
 				}
 				vec3 p_curr = p0 + r_vs * t_curr;
@@ -277,12 +291,9 @@ void fragment() {
 		}
 	}
 
-	float refl_w = clamp(fresnel, 0.02, 0.96);
-	ALBEDO = vec3(0.0);
+	float ring_fresnel = ripple_crest * (0.075 + 0.055 * u_night);
+	float refl_w = clamp(fresnel + ring_fresnel, 0.02, 0.96);
 	float refl_luma = dot(refl_col, vec3(0.2126, 0.7152, 0.0722));
 	vec3 refl_tuned = mix(refl_col, vec3(refl_luma), 0.14) * vec3(1.0, 0.99, 0.91);
-	EMISSION = mix(underwater_col, refl_tuned * 0.86, refl_w);
-	ROUGHNESS = mix(0.028, 0.115, u_rain * 0.68) + (1.0 - rain_aa) * u_rain * 0.025;
-	METALLIC = 0.0;
-	SPECULAR = 0.75;
+	ALBEDO = mix(underwater_col, refl_tuned * u_refl_gain, refl_w);
 }

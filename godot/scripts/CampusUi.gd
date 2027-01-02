@@ -8,6 +8,7 @@ extends CanvasLayer
 @export var campus_loader: CampusLoader
 
 const GLASS_BG := Color(0.075, 0.180, 0.216, 0.81)
+const LightingTunerPanelScript := preload("res://scripts/LightingTunerPanel.gd")
 const GLASS_BG_HOVER := Color(0.110, 0.259, 0.306, 0.89)
 const GLASS_BORDER := Color(1.0, 1.0, 1.0, 0.23)
 const AMBER := Color(1.0, 0.882, 0.604, 1.0)
@@ -50,6 +51,7 @@ var _dbg_vp_label: Label
 
 var settings_manager: SettingsManager = SettingsManager.new()
 var _settings_modal: SettingsModal
+var _lighting_tuner: Control = null
 
 var _map_modal: CampusMapModal
 var _plan_modal: FloorPlanModal
@@ -90,7 +92,7 @@ var _last_hint_captured: int = -1
 
 func _ready() -> void:
 	layer = 10
-	_font = _create_cjk_font()
+	_font = _load_bundled_ui_font()
 
 	_root = Control.new()
 	_root.name = "UiRoot"
@@ -100,6 +102,8 @@ func _ready() -> void:
 	theme.default_font = _font
 	theme.default_font_size = 14
 	_root.theme = theme
+	if get_tree() != null and get_tree().root != null:
+		get_tree().root.theme = theme
 	add_child(_root)
 
 	_hud_group = Control.new()
@@ -123,19 +127,19 @@ func _ready() -> void:
 	call_deferred("_init_settings")
 
 
-func _create_cjk_font() -> Font:
-	var sf := SystemFont.new()
-	sf.font_names = PackedStringArray([
-		"Noto Sans CJK SC",
-		"WenQuanYi Zen Hei",
-		"Microsoft YaHei",
-		"PingFang SC",
-		"WenQuanYi Micro Hei",
-		"Droid Sans Fallback",
-		"Sans-Serif",
-	])
-	sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-	return sf
+func _load_bundled_ui_font() -> Font:
+	const FONT_PATH := "res://assets/ui/fonts/campus_ui.ttf"
+	if ResourceLoader.exists(FONT_PATH):
+		var res: Resource = load(FONT_PATH)
+		if res is FontFile:
+			var ff: FontFile = res as FontFile
+			ff.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+			ff.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+			ff.generate_mipmaps = false
+			return ff
+		if res is Font:
+			return res as Font
+	return ThemeDB.fallback_font
 
 
 func _make_glass_style(radius: int = 20, bg: Color = GLASS_BG, border: Color = GLASS_BORDER, bw: int = 1) -> StyleBoxFlat:
@@ -879,14 +883,6 @@ func _init_settings() -> void:
 	)
 
 
-func notify_voxel_gi_toggled(on: bool) -> void:
-	settings_manager.voxel_gi = on
-	settings_manager.quality_preset = settings_manager.detect_matching_preset()
-	settings_manager.save_to_disk()
-	if _settings_modal != null and _settings_modal.visible:
-		_settings_modal.sync_from_live_state()
-
-
 func _boot_3d_screen_previews() -> void:
 	if _screen_601 != null:
 		_screen_601.boot_preview()
@@ -1245,7 +1241,7 @@ func _build_help_modal() -> void:
 		["P / [ ]", "实景机位检索弹窗，或快速切换上下机位"],
 		["数字 1–6", "电梯内选择楼层；非电梯时 1–4 切换天气"],
 		["E / F", "开关门、交互设施、升降电梯 / 坐下起身"],
-		["T / G", "轮换晴朗 / 落日 / 阵雨 / 雨夜 或 开关 VoxelGI"],
+		["T", "轮换晴朗 / 落日 / 阵雨 / 雨夜"],
 		["R / H / ?", "返回状元桥 / 隐藏界面 / 打开本帮助"],
 		["F3 / F11", "开关调试信息窗口 / 切换全屏"],
 		["ESC / ,", "打开设置"],
@@ -1270,7 +1266,7 @@ func _build_help_modal() -> void:
 	for note in [
 		"教学区：每层 01 至 04 从北到南斜排，05 在南端走廊另一侧，窗朝聚清园。蓝柜之间的两段短通道接前后门。",
 		"交通与电梯：四角楼梯向楼外侧起步，北端首层为斜梯，北端楼梯旁是卫生间。东南、西南连接处各有一部观光电梯，靠近自动开门，进入轿厢后按 1-6 或点击楼层条前往二至六层。",
-		"其他建筑：格物楼一至四层为化学实验室，五层为显微课堂，东西阶梯教室从南门进入。进德楼东二、东五、西五设有教师办公室，五楼中部是物理实验室。体育馆门厅大楼梯通往四楼礼堂，奥翔楼在自华园南侧。",
+		"其他建筑：格物楼一至四层为化学实验室，五层为显微课堂，东西阶梯教室从南门进入。进德楼二楼与五楼两端设有教师办公室，二楼中部为数学建模室Ⅰ/Ⅱ，五楼中部为力学与电学物理实验室。体育馆门厅大楼梯通往四楼礼堂，奥翔楼在自华园南侧。",
 	]:
 		var nl := Label.new()
 		nl.text = note
@@ -1607,6 +1603,31 @@ func toggle_debug() -> void:
 	set_debug_visible(not _debug_visible)
 	settings_manager.show_debug_overlay = _debug_visible
 	settings_manager.save_to_disk()
+
+
+func is_lighting_tuner_visible() -> bool:
+	return _lighting_tuner != null and bool(_lighting_tuner.call("is_open"))
+
+
+func set_lighting_tuner_visible(on: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if on:
+		if _lighting_tuner == null:
+			_lighting_tuner = LightingTunerPanelScript.new() as Control
+			_lighting_tuner.call("setup", weather, player, campus_world, campus_loader, self)
+			_root.add_child(_lighting_tuner)
+		if is_modal_open():
+			close_all_modals()
+		if player != null:
+			player.set_mouse_captured(false)
+		_lighting_tuner.call("set_open", true)
+	elif _lighting_tuner != null:
+		_lighting_tuner.call("set_open", false)
+
+
+func toggle_lighting_tuner() -> void:
+	set_lighting_tuner_visible(not is_lighting_tuner_visible())
 
 
 func _process(delta: float) -> void:

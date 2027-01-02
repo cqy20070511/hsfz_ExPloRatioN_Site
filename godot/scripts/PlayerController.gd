@@ -54,19 +54,35 @@ var _frame_ms_smooth: float = 16.67
 
 var _qa_shots: Array = []
 var _qa_shot_idx: int = -1
+var _qa_pending_start: bool = false
+var _qa_boot_frames: int = 0
 var _qa_shot_failed: bool = false
 var _qa_frames_waited: int = 0
+var _qa_warmup_frames: int = 12
 var _qa_target_frames: int = 60
 var _qa_measure_start_usec: int = 0
 var _qa_measure_frames: int = 0
-var _bake_gi_requested: bool = false
+var _qa_max_frame_ms: float = 0.0
+var _qa_trans_max_ms: float = 0.0
+var _qa_trans_over16: int = 0
+var _qa_trans_frames: int = 0
+var _qa_wait_refl: bool = false
+var _qa_ablation_applied: bool = false
+var _qa_saved_mesh_lod_threshold: float = 1.0
+var _qa_prev_frame_usec: int = 0
+var _qa_last_sig: Dictionary = {}
+var _qa_wall_samples := PackedFloat32Array()
+var _qa_cpu_setup_samples := PackedFloat32Array()
+var _qa_cpu_render_samples := PackedFloat32Array()
+var _qa_gpu_samples := PackedFloat32Array()
+var _qa_bench_out_path: String = ""
+var _qa_bench_results: Array[Dictionary] = []
+var _qa_settings: SettingsManager = SettingsManager.new()
 var _bake_water_requested: bool = false
-var _bake_gi_wait: int = 0
-var _bake_gi_done: bool = false
+var _bake_water_wait: int = 0
 var _physics_test_requested: bool = false
 var _douzero_test_path: String = ""
 var _generals_test_path: String = ""
-var _default_gi_enabled: bool = true
 var _ime_active_state: int = -1
 var _prompt_timer: float = 0.0
 var _key_grace_timers: Dictionary = {}
@@ -610,7 +626,7 @@ func _apply_screen_focus_camera() -> void:
 		lerp_angle(_cam_from_rot.z, _last_screen_focus.focus_cam_rot.z, t)
 	)
 	camera.fov = lerpf(_cam_from_fov, _last_screen_focus.focus_cam_fov, t)
-	camera.cull_mask = 0xFFFDF
+	camera.cull_mask = 0x7FFDF
 
 
 func _apply_camera_transform(dt: float = 0.0) -> void:
@@ -638,7 +654,7 @@ func _apply_camera_transform(dt: float = 0.0) -> void:
 	var allow_fp_shadow: bool = not bool(avatar["fly_mode"])
 	if is_fp:
 		camera.global_position = eye_pivot
-		camera.cull_mask = 0xFFFDF # Exclude Layer 6 (Explorer avatar) in 1st-person main pass
+		camera.cull_mask = 0x7FFDF # Exclude Layer 6 (Explorer avatar) and Layer 20 (RoofHeightBake quad)
 		if campus_loader != null:
 			campus_loader.set_avatar_shadows(near_mirror, allow_fp_shadow)
 	else:
@@ -656,7 +672,7 @@ func _apply_camera_transform(dt: float = 0.0) -> void:
 			cam_pos.y = maxf(cam_pos.y, campus_world.physics.sample_height(cam_pos.x, cam_pos.z, p.y) + 0.22)
 		camera.global_position = cam_pos
 		var show_av := _cam_boom_dist >= 0.65
-		camera.cull_mask = 0xFFFFF if show_av else 0xFFFDF
+		camera.cull_mask = 0x7FFFF if show_av else 0x7FFDF
 		if campus_loader != null:
 			campus_loader.set_avatar_shadows(show_av or near_mirror, allow_fp_shadow)
 	camera.rotation = Vector3(pitch, -yaw, 0.0)
@@ -737,6 +753,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			if campus_ui != null and campus_ui.has_method("toggle_debug"):
 				campus_ui.call("toggle_debug")
 			return
+		elif kc == KEY_F8:
+			if campus_ui != null and campus_ui.has_method("toggle_lighting_tuner"):
+				campus_ui.call("toggle_lighting_tuner")
+			return
 		elif kc == KEY_F11:
 			toggle_fullscreen()
 			return
@@ -771,12 +791,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				if weather != null:
 					weather.apply_weather(weather.current_weather + 1)
 					show_toast(weather.weather_label())
-			KEY_G:
-				if weather != null:
-					var on := weather.toggle_voxel_gi()
-					if campus_ui != null and campus_ui.has_method("notify_voxel_gi_toggled"):
-						campus_ui.call("notify_voxel_gi_toggled", on)
-					show_toast("VoxelGI：%s" % ("开启" if on else "关闭"))
 			KEY_R:
 				if not any_modal_open():
 					reset_to_bridge(true)
@@ -851,24 +865,12 @@ func _process(delta: float) -> void:
 		get_tree().quit(0 if gn_ok else 1)
 		return
 
-	if _bake_gi_requested or _bake_water_requested:
-		_bake_gi_wait += 1
-		if _bake_gi_requested and not _bake_gi_done:
-			if _bake_gi_wait >= 3:
-				var gi_ok := weather.bake_voxel_gi_offline() if weather != null else false
-				if not gi_ok:
-					get_tree().quit(1)
-					return
-				_bake_gi_done = true
-				if not _bake_water_requested:
-					get_tree().quit(0)
-					return
-				_bake_gi_wait = 0
-			return
-		if _bake_water_requested and weather != null:
-			if _bake_gi_wait == 12:
+	if _bake_water_requested:
+		_bake_water_wait += 1
+		if weather != null:
+			if _bake_water_wait == 12:
 				weather.start_water_cubemap_bake()
-			elif _bake_gi_wait > 12:
+			elif _bake_water_wait > 12:
 				var st := weather.step_water_cubemap_bake()
 				if st != 0:
 					get_tree().quit(0 if st > 0 else 1)
@@ -877,17 +879,61 @@ func _process(delta: float) -> void:
 	if campus_world != null:
 		campus_world.tick_world_mechanisms(delta, avatar)
 
+	if _qa_pending_start:
+		_qa_boot_frames += 1
+		if _qa_boot_frames >= 2:
+			_qa_pending_start = false
+			_qa_saved_mesh_lod_threshold = get_viewport().mesh_lod_threshold
+			if DisplayServer.get_name() != "headless":
+				RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+			_begin_qa_shot(0)
+		return
+
 	if _qa_shot_idx < 0:
 		_update_movement(delta)
 	else:
-		if weather != null and weather.has_method("is_water_bake_active") and bool(weather.call("is_water_bake_active")):
+		var now_usec: int = Time.get_ticks_usec()
+		var f_ms: float = 0.0
+		if _qa_prev_frame_usec > 0:
+			f_ms = float(now_usec - _qa_prev_frame_usec) / 1000.0
+			if f_ms > _qa_max_frame_ms:
+				_qa_max_frame_ms = f_ms
+		_qa_prev_frame_usec = now_usec
+		var syncing: bool = _qa_wait_refl and weather != null and (not weather.is_reflection_sync_ready() or weather.is_roof_bake_active())
+		if syncing:
+			if f_ms > 0.0:
+				_qa_trans_frames += 1
+				if f_ms > _qa_trans_max_ms:
+					_qa_trans_max_ms = f_ms
+				if f_ms > 16.67:
+					_qa_trans_over16 += 1
 			return
+		if not _qa_ablation_applied:
+			_qa_ablation_applied = true
+			var cur_shot: Dictionary = _qa_shots[_qa_shot_idx]
+			_apply_qa_post_weather_ablation(cur_shot)
+			_verify_qa_ablation_state(cur_shot)
 		_qa_frames_waited += 1
-		if _qa_frames_waited == 12:
-			_qa_measure_start_usec = Time.get_ticks_usec()
-			_qa_measure_frames = 0
-		elif _qa_frames_waited > 12:
+		if _qa_frames_waited <= _qa_warmup_frames:
+			if f_ms > 0.0:
+				_qa_trans_frames += 1
+				if f_ms > _qa_trans_max_ms:
+					_qa_trans_max_ms = f_ms
+				if f_ms > 16.67:
+					_qa_trans_over16 += 1
+			if _qa_frames_waited == _qa_warmup_frames:
+				_qa_measure_start_usec = Time.get_ticks_usec()
+				_qa_measure_frames = 0
+				_qa_max_frame_ms = 0.0
+		else:
 			_qa_measure_frames += 1
+			if f_ms > 0.0:
+				_qa_wall_samples.append(f_ms)
+				if DisplayServer.get_name() != "headless":
+					var vp_rid: RID = get_viewport().get_viewport_rid()
+					_qa_cpu_setup_samples.append(float(RenderingServer.get_frame_setup_time_cpu()))
+					_qa_cpu_render_samples.append(float(RenderingServer.viewport_get_measured_render_time_cpu(vp_rid)))
+					_qa_gpu_samples.append(float(RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)))
 		if _qa_frames_waited >= _qa_target_frames:
 			_capture_current_shot()
 
@@ -1040,6 +1086,9 @@ func _parse_cli_args() -> void:
 		if a == "--batch" and i + 1 < args.size():
 			batch_path = args[i + 1]
 			i += 2
+		elif a == "--bench-out" and i + 1 < args.size():
+			_qa_bench_out_path = args[i + 1]
+			i += 2
 		elif a == "--view" and i + 1 < args.size():
 			has_view = true
 			view_idx = int(args[i + 1])
@@ -1067,9 +1116,6 @@ func _parse_cli_args() -> void:
 		elif a == "--frames" and i + 1 < args.size():
 			_qa_target_frames = maxi(16, int(args[i + 1]))
 			i += 2
-		elif a == "--bake-gi":
-			_bake_gi_requested = true
-			i += 1
 		elif a == "--bake-water":
 			_bake_water_requested = true
 			i += 1
@@ -1082,14 +1128,8 @@ func _parse_cli_args() -> void:
 		elif a == "--generals-test" and i + 1 < args.size():
 			_generals_test_path = args[i + 1]
 			i += 2
-		elif a == "--no-gi":
-			_default_gi_enabled = false
-			i += 1
 		else:
 			i += 1
-
-	if weather != null:
-		weather.set_voxel_gi_enabled(_default_gi_enabled)
 
 	if not batch_path.is_empty():
 		if FileAccess.file_exists(batch_path):
@@ -1115,7 +1155,8 @@ func _parse_cli_args() -> void:
 		_qa_shots.append(shot)
 
 	if not _qa_shots.is_empty():
-		_begin_qa_shot(0)
+		_qa_pending_start = true
+		_qa_boot_frames = 0
 	else:
 		if has_view:
 			apply_viewpoint(view_idx)
@@ -1131,13 +1172,190 @@ func _parse_cli_args() -> void:
 			weather.apply_weather(override_weather)
 
 
+static func _percentile_sorted(sorted_arr: PackedFloat32Array, q: float) -> float:
+	var n: int = sorted_arr.size()
+	if n == 0:
+		return 0.0
+	if n == 1:
+		return sorted_arr[0]
+	var pos: float = clampf(q, 0.0, 1.0) * float(n - 1)
+	var lo: int = int(floor(pos))
+	var hi: int = mini(n - 1, lo + 1)
+	return lerpf(sorted_arr[lo], sorted_arr[hi], pos - float(lo))
+
+
+static func _summarize_samples(samples: PackedFloat32Array) -> Dictionary:
+	var n: int = samples.size()
+	if n == 0:
+		return {"mean": 0.0, "p50": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0}
+	var arr: Array[float] = []
+	arr.resize(n)
+	var sum_v: float = 0.0
+	for i in n:
+		var v: float = samples[i]
+		arr[i] = v
+		sum_v += v
+	arr.sort()
+	var sorted_pf := PackedFloat32Array(arr)
+	return {
+		"mean": sum_v / float(n),
+		"p50": _percentile_sorted(sorted_pf, 0.50),
+		"p95": _percentile_sorted(sorted_pf, 0.95),
+		"p99": _percentile_sorted(sorted_pf, 0.99),
+		"max": sorted_pf[n - 1],
+	}
+
+
+func _reset_qa_baseline_state(shot: Dictionary) -> void:
+	var planar_ref: PlanarReflector = null
+	if campus_ui is CampusUi:
+		planar_ref = (campus_ui as CampusUi).planar_reflector
+	get_viewport().mesh_lod_threshold = _qa_saved_mesh_lod_threshold
+	if campus_loader != null:
+		campus_loader.set_parametric_lod_enabled(true)
+		campus_loader.set_shadow_proxies_enabled(true)
+		campus_loader.set_interior_mapping_enabled(true)
+	if weather != null:
+		weather.set_water_ssr_override_steps(-1)
+		weather.set_rain_shadow_tiering_enabled(true)
+		weather.set_fixed_exposure_mode(false)
+		if weather.sun_light != null:
+			weather.sun_light.shadow_enabled = true
+	if shot.has("window_size") and DisplayServer.get_name() != "headless":
+		var ws_var: Variant = shot["window_size"]
+		if ws_var is Array and (ws_var as Array).size() == 2:
+			var ws_arr: Array = ws_var
+			var target_sz := Vector2i(int(ws_arr[0]), int(ws_arr[1]))
+			if DisplayServer.window_get_size() != target_sz:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+				DisplayServer.window_set_size(target_sz)
+	# Always apply deterministic preset baseline so consecutive shots never pollute each other
+	var pname: String = str(shot.get("preset", "high")).to_lower()
+	if pname == "low":
+		_qa_settings.apply_preset(SettingsManager.QualityPreset.LOW)
+	elif pname == "medium":
+		_qa_settings.apply_preset(SettingsManager.QualityPreset.MEDIUM)
+	elif pname == "ultra":
+		_qa_settings.apply_preset(SettingsManager.QualityPreset.ULTRA)
+	elif pname == "bench_max":
+		_qa_settings.apply_preset(SettingsManager.QualityPreset.ULTRA)
+		_qa_settings.ssil = false
+	else:
+		_qa_settings.apply_preset(SettingsManager.QualityPreset.HIGH)
+	_qa_settings.frame_pacing = 0
+	_qa_settings.base_fov = clampf(float(shot.get("fov", DEFAULT_FOV)), MIN_FOV, 78.0)
+	_qa_settings.apply_to_scene(get_viewport(), weather, campus_loader, planar_ref, self, campus_ui, false)
+
+
+func _apply_qa_post_weather_ablation(shot: Dictionary) -> void:
+	if not shot.has("ablation"):
+		return
+	var ab: String = str(shot["ablation"]).to_lower()
+	if ab.is_empty() or ab == "none":
+		return
+	if ab == "no_shadow" and weather != null and weather.sun_light != null:
+		weather.sun_light.shadow_enabled = false
+	elif ab == "no_rain" and weather != null:
+		if weather._rain_pm != null:
+			weather._rain_pm.sub_emitter_mode = ParticleProcessMaterial.SUB_EMITTER_DISABLED
+		if weather._rain_particles != null:
+			weather._rain_particles.emitting = false
+			weather._rain_particles.visible = false
+		if weather._rain_far_particles != null:
+			weather._rain_far_particles.emitting = false
+			weather._rain_far_particles.visible = false
+		if weather._rain_splash_particles != null:
+			weather._rain_splash_particles.emitting = false
+			weather._rain_splash_particles.visible = false
+		if weather._lamp_rain_halos != null:
+			weather._lamp_rain_halos.visible = false
+	elif ab == "no_splash" and weather != null:
+		if weather._rain_pm != null:
+			weather._rain_pm.sub_emitter_mode = ParticleProcessMaterial.SUB_EMITTER_DISABLED
+		if weather._rain_splash_particles != null:
+			weather._rain_splash_particles.emitting = false
+			weather._rain_splash_particles.visible = false
+	elif ab == "no_wet" and weather != null:
+		weather.set_wetness_quality(0)
+	elif ab == "no_water_ssr" and weather != null:
+		weather.set_water_ssr_override_steps(0)
+	elif ab == "no_global_ssr" and weather != null:
+		weather.set_ssr_mode(WeatherAtmosphere.SsrMode.OFF)
+	elif ab == "no_clouds" and weather != null:
+		weather.set_cloud_steps(0)
+	elif ab == "no_interior_map" and campus_loader != null:
+		campus_loader.set_interior_mapping_enabled(false)
+	elif ab == "with_ssil" and weather != null:
+		weather.set_ssil_enabled(true)
+	elif ab == "force_4split_rain" and weather != null:
+		weather.set_rain_shadow_tiering_enabled(false)
+	elif ab == "no_lod" and campus_loader != null:
+		campus_loader.set_parametric_lod_enabled(false)
+	elif ab == "no_all_lod":
+		get_viewport().mesh_lod_threshold = 0.0
+	elif ab == "no_shadow_proxy" and campus_loader != null:
+		campus_loader.set_shadow_proxies_enabled(false)
+
+
+func _verify_qa_ablation_state(shot: Dictionary) -> void:
+	var ab: String = str(shot.get("ablation", "")).to_lower()
+	if ab.is_empty() or ab == "none":
+		return
+	var ok: bool = true
+	if ab == "no_water_ssr" and campus_loader != null:
+		if campus_loader.water_material != null and int(campus_loader.water_material.get_shader_parameter("u_ssr_steps")) != 0:
+			ok = false
+		if campus_loader.jinde_water_material != null and int(campus_loader.jinde_water_material.get_shader_parameter("u_ssr_steps")) != 0:
+			ok = false
+	elif ab == "no_splash" and weather != null:
+		if weather._rain_pm != null and weather._rain_pm.sub_emitter_mode != ParticleProcessMaterial.SUB_EMITTER_DISABLED:
+			ok = false
+		if weather._rain_splash_particles != null and weather._rain_splash_particles.visible:
+			ok = false
+	elif ab == "no_rain" and weather != null:
+		if weather._rain_particles != null and (weather._rain_particles.emitting or weather._rain_particles.visible):
+			ok = false
+		if weather._lamp_rain_halos != null and weather._lamp_rain_halos.visible:
+			ok = false
+	elif ab == "no_lod" and campus_loader != null:
+		if campus_loader.is_parametric_lod_enabled() or get_viewport().mesh_lod_threshold <= 0.0:
+			ok = false
+	elif ab == "no_shadow_proxy" and campus_loader != null:
+		if campus_loader.is_shadow_proxies_enabled():
+			ok = false
+	elif ab == "no_global_ssr" and weather != null:
+		if weather._env != null and weather._env.ssr_enabled:
+			ok = false
+	if not ok:
+		push_error("[GODOT_QA] Ablation state verification FAILED for ablation=%s on shot=%s" % [ab, str(shot.get("tag", ""))])
+		_qa_shot_failed = true
+
+
 func _begin_qa_shot(idx: int) -> void:
 	_qa_shot_idx = idx
+	_qa_ablation_applied = false
 	_qa_frames_waited = 0
 	_qa_measure_frames = 0
 	_qa_measure_start_usec = 0
+	_qa_max_frame_ms = 0.0
+	_qa_trans_max_ms = 0.0
+	_qa_trans_over16 = 0
+	_qa_trans_frames = 0
+	_qa_wall_samples.clear()
+	_qa_cpu_setup_samples.clear()
+	_qa_cpu_render_samples.clear()
+	_qa_gpu_samples.clear()
+	_qa_prev_frame_usec = Time.get_ticks_usec()
 	var shot: Dictionary = _qa_shots[idx]
-	_qa_target_frames = maxi(16, int(shot.get("frames", 60)))
+	if shot.has("measure_frames"):
+		_qa_warmup_frames = maxi(0, int(shot.get("warmup_frames", 120)))
+		_qa_target_frames = _qa_warmup_frames + maxi(1, int(shot["measure_frames"]))
+	else:
+		_qa_warmup_frames = maxi(0, int(shot.get("warmup_frames", 12)))
+		_qa_target_frames = maxi(_qa_warmup_frames + 4, int(shot.get("frames", 60)))
+	_qa_wait_refl = bool(shot.get("wait_refl", true))
+
+	_reset_qa_baseline_state(shot)
 
 	if shot.has("view") and int(shot["view"]) >= 0:
 		apply_viewpoint(int(shot["view"]))
@@ -1168,7 +1386,8 @@ func _begin_qa_shot(idx: int) -> void:
 	if shot.has("weather") and weather != null:
 		weather.apply_weather(int(shot["weather"]))
 	if weather != null:
-		weather.set_voxel_gi_enabled(bool(shot.get("gi", _default_gi_enabled)))
+		if shot.has("fixed_exposure"):
+			weather.set_fixed_exposure_mode(bool(shot["fixed_exposure"]))
 
 	if campus_ui != null:
 		if shot.has("show_hud") and campus_ui.has_method("set_hud_visible"):
@@ -1198,33 +1417,160 @@ func _capture_current_shot() -> void:
 	var out_path := str(shot.get("out", ""))
 	var elapsed_s := maxf((Time.get_ticks_usec() - _qa_measure_start_usec) / 1000000.0, 0.001)
 	var avg_fps := _qa_measure_frames / elapsed_s if _qa_measure_frames > 0 else _fps_smooth
+	var objects_cnt := int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME))
 	var draw_calls := int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 	var primitives := int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
-	var img := get_viewport().get_texture().get_image()
-	var err := img.save_png(out_path)
-	if err != OK:
-		_qa_shot_failed = true
+	var vram_mb: float = float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / 1048576.0
+	var tex_mb: float = float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED)) / 1048576.0
+	var buf_mb: float = float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED)) / 1048576.0
+	var wall_st: Dictionary = _summarize_samples(_qa_wall_samples)
+	var cset_st: Dictionary = _summarize_samples(_qa_cpu_setup_samples)
+	var cren_st: Dictionary = _summarize_samples(_qa_cpu_render_samples)
+	var gpu_st: Dictionary = _summarize_samples(_qa_gpu_samples)
+	var cpu_tot_samples := PackedFloat32Array()
+	var n_cs: int = mini(_qa_cpu_setup_samples.size(), _qa_cpu_render_samples.size())
+	cpu_tot_samples.resize(n_cs)
+	for csi in n_cs:
+		cpu_tot_samples[csi] = _qa_cpu_setup_samples[csi] + _qa_cpu_render_samples[csi]
+	var ctot_st: Dictionary = _summarize_samples(cpu_tot_samples)
+	var vp_sz: Vector2i = get_viewport().size
+	var err: int = OK
+	var luma_str: String = ""
+	if not out_path.is_empty() or bool(shot.get("log_luma", false)):
+		var img := get_viewport().get_texture().get_image()
+		if not out_path.is_empty():
+			err = img.save_png(out_path)
+			if err != OK:
+				_qa_shot_failed = true
+		if bool(shot.get("log_luma", false)) and img != null and not img.is_empty():
+			var iw: int = img.get_width()
+			var ih: int = img.get_height()
+			var split_y: int = int(float(ih) * 0.40)
+			var sum_all: float = 0.0
+			var cnt_all: int = 0
+			var sum_top: float = 0.0
+			var cnt_top: int = 0
+			var sum_bot: float = 0.0
+			var cnt_bot: int = 0
+			var yy: int = 0
+			while yy < ih:
+				var xx: int = 0
+				while xx < iw:
+					var px: Color = img.get_pixel(xx, yy)
+					var lum: float = (0.2126 * px.r + 0.7152 * px.g + 0.0722 * px.b) * 255.0
+					sum_all += lum
+					cnt_all += 1
+					if yy < split_y:
+						sum_top += lum
+						cnt_top += 1
+					else:
+						sum_bot += lum
+						cnt_bot += 1
+					xx += 4
+				yy += 4
+			if cnt_all > 0 and cnt_top > 0 and cnt_bot > 0:
+				luma_str = " luma=%.1f(top=%.1f,bot=%.1f)" % [sum_all / cnt_all, sum_top / cnt_top, sum_bot / cnt_bot]
 	var p: Vector3 = avatar["pos"]
 	var w_mode := weather.current_weather if weather != null else -1
-	print("[GODOT_QA] shot=%d/%d view=%d place=%s weather=%d fp=%d avg_fps=%.1f (%.2f ms) dc=%d prims=%d fov=%.1f pos=(%.2f,%.2f,%.2f) err=%d -> %s" % [
+	var tag: String = str(shot.get("tag", ""))
+	var gm_lbl: String = weather.get_gi_mode_label() if weather != null else "--"
+	var eff_sig: Dictionary = weather.get_weather_lighting_effective(w_mode) if weather != null else {}
+	var sig_str: String = ""
+	if not eff_sig.is_empty():
+		sig_str = "mode=%s ae=%d exp=%.3f amb=%.2f sun=%.2f" % [
+			gm_lbl,
+			1 if bool(eff_sig["ae_enabled"]) else 0,
+			float(eff_sig["exposure"]),
+			float(eff_sig["ambient_energy"]),
+			float(eff_sig["sun_energy"]),
+		]
+	var rt_key: String = str(shot.get("roundtrip_key", ""))
+	if not rt_key.is_empty():
+		if _qa_last_sig.has(rt_key):
+			var prev_s: String = str(_qa_last_sig[rt_key])
+			var ok_rt: bool = (prev_s == sig_str)
+			print("[ROUNDTRIP] %s %s: %s" % [rt_key, "PASS" if ok_rt else "FAIL", sig_str if ok_rt else ("prev=[%s] cur=[%s]" % [prev_s, sig_str])])
+			if not ok_rt:
+				_qa_shot_failed = true
+		else:
+			_qa_last_sig[rt_key] = sig_str
+	var mean_ms: float = float(wall_st["mean"]) if _qa_wall_samples.size() > 0 else (1000.0 / maxf(avg_fps, 0.1))
+	var eff_fps: float = 1000.0 / maxf(mean_ms, 0.01)
+	print("[GODOT_QA] shot=%d/%d tag=%s %s%s vp=%dx%d view=%d place=%s weather=%d avg_fps=%.1f avg_ms=%.2f p95_ms=%.2f p99_ms=%.2f peak_ms=%.2f cpu_ms=%.2f(set=%.2f,ren=%.2f,p99=%.2f) gpu_ms=%.2f(p95=%.2f,p99=%.2f) trans_peak_ms=%.2f(over16=%d/%d) obj=%d dc=%d prims=%d vram=%.1fMB(tex=%.1f,buf=%.1f) fov=%.1f pos=(%.2f,%.2f,%.2f) err=%d -> %s" % [
 		_qa_shot_idx + 1,
 		_qa_shots.size(),
+		tag,
+		sig_str,
+		luma_str,
+		vp_sz.x,
+		vp_sz.y,
 		current_view,
 		place_name,
 		w_mode,
-		1 if bool(avatar["first_person"]) else 0,
-		avg_fps,
-		1000.0 / maxf(avg_fps, 0.1),
+		eff_fps,
+		mean_ms,
+		float(wall_st["p95"]),
+		float(wall_st["p99"]),
+		_qa_max_frame_ms,
+		float(ctot_st["mean"]),
+		float(cset_st["mean"]),
+		float(cren_st["mean"]),
+		float(ctot_st["p99"]),
+		float(gpu_st["mean"]),
+		float(gpu_st["p95"]),
+		float(gpu_st["p99"]),
+		_qa_trans_max_ms,
+		_qa_trans_over16,
+		_qa_trans_frames,
+		objects_cnt,
 		draw_calls,
 		primitives,
+		vram_mb,
+		tex_mb,
+		buf_mb,
 		camera.fov if camera != null else DEFAULT_FOV,
 		p.x, p.y, p.z,
 		err,
-		out_path,
+		out_path if not out_path.is_empty() else "(no-png)",
 	])
+	_qa_bench_results.append({
+		"tag": tag,
+		"preset": str(shot.get("preset", "")),
+		"ablation": str(shot.get("ablation", "")),
+		"weather": w_mode,
+		"fov": camera.fov if camera != null else DEFAULT_FOV,
+		"vp": [vp_sz.x, vp_sz.y],
+		"samples": _qa_wall_samples.size(),
+		"avg_fps": eff_fps,
+		"wall_ms": wall_st,
+		"cpu_total_ms": ctot_st,
+		"cpu_setup_ms": cset_st,
+		"cpu_render_ms": cren_st,
+		"gpu_ms": gpu_st,
+		"trans_peak_ms": _qa_trans_max_ms,
+		"trans_over16": _qa_trans_over16,
+		"trans_frames": _qa_trans_frames,
+		"objects": objects_cnt,
+		"draw_calls": draw_calls,
+		"primitives": primitives,
+		"vram_mb": vram_mb,
+		"tex_mb": tex_mb,
+		"buf_mb": buf_mb,
+	})
 	if _qa_shot_idx + 1 < _qa_shots.size():
 		_begin_qa_shot(_qa_shot_idx + 1)
 	else:
+		get_viewport().mesh_lod_threshold = _qa_saved_mesh_lod_threshold
+		if campus_loader != null:
+			campus_loader.set_parametric_lod_enabled(true)
+			campus_loader.set_shadow_proxies_enabled(true)
+		if weather != null:
+			weather.set_water_ssr_override_steps(-1)
+		if not _qa_bench_out_path.is_empty():
+			var bf := FileAccess.open(_qa_bench_out_path, FileAccess.WRITE)
+			if bf != null:
+				bf.store_string(JSON.stringify({"results": _qa_bench_results}, "\t"))
+				bf.close()
 		get_tree().quit(1 if _qa_shot_failed else 0)
 
 
@@ -1417,11 +1763,23 @@ func _run_physics_tests() -> bool:
 	var p_tree := ph.move_player(Vector3(18.5, 0.069, 27.86), 2.5, 0.0)
 	var p_palm_old := ph.move_player(Vector3(8.8, 0.069, -40.69), 2.4, 0.0)
 	var p_palm_new := ph.move_player(Vector3(8.8, 0.069, -37.99), 2.4, 0.0)
+	# Verify tapered parterre colliders leave diagonal arcade walkway open in all 4 quadrants and block the real curb
+	var parterre_walk_ok := true
+	for sx_v in [-1.0, 1.0]:
+		var sx_f: float = float(sx_v)
+		for sz_v in [-1.0, 1.0]:
+			var sz_f: float = float(sz_v)
+			var p_pw := ph.move_player(Vector3(sx_f * 25.27, 0.069, sz_f * 18.90), -sx_f * 2.3, -sz_f * 1.3)
+			if absf(p_pw.x - sx_f * 22.97) > 0.05 or absf(p_pw.z - sz_f * 17.60) > 0.05:
+				parterre_walk_ok = false
+	var p_curb := ph.move_player(Vector3(25.27, 0.069, 18.90), -4.5, -4.5)
+	var parterre_curb_ok := p_curb.x > 21.5 and p_curb.z > 15.0
 	var zhizhi_ok := absf(p_foyer.x - 35.5) < 0.05 and absf(p_stilt.z - 11.0) < 0.05 \
 		and p_enter.x < 29.0 and absf(p_tree.x - 21.0) < 0.05 \
-		and absf(p_palm_old.x - 11.2) < 0.05 and p_palm_new.x < 9.65
-	report.call("zhizhi_and_tree_colliders", zhizhi_ok, "foyer_x=%.2f stilt_z=%.2f enter_x=%.2f tree_x=%.2f palm_old_x=%.2f palm_new_x=%.2f" % [
-		p_foyer.x, p_stilt.z, p_enter.x, p_tree.x, p_palm_old.x, p_palm_new.x
+		and absf(p_palm_old.x - 11.2) < 0.05 and p_palm_new.x < 9.65 \
+		and parterre_walk_ok and parterre_curb_ok
+	report.call("zhizhi_and_tree_colliders", zhizhi_ok, "foyer_x=%.2f stilt_z=%.2f enter_x=%.2f tree_x=%.2f palm_old_x=%.2f palm_new_x=%.2f parterre_ok=%s/%s curb=(%.2f,%.2f)" % [
+		p_foyer.x, p_stilt.z, p_enter.x, p_tree.x, p_palm_old.x, p_palm_new.x, str(parterre_walk_ok), str(parterre_curb_ok), p_curb.x, p_curb.z
 	])
 
 	# 8f. Juqingyuan pond flagpole air-wall removal & real pond basin wading
@@ -1462,6 +1820,46 @@ func _run_physics_tests() -> bool:
 	var p_lib := sd.describe_place(Vector3(-90.0, 2.47, 15.0))
 	var place_ok := str(p_bridge["name"]) == "状元桥" and str(p_e503["name"]).contains("东 503") and str(p_lib["name"]).contains("图书馆")
 	report.call("place_names", place_ok, "bridge=%s e503=%s lib=%s" % [p_bridge["name"], p_e503["name"], p_lib["name"]])
+
+	# 11. Jinde 2F/5F expanded rooms, doorway entry, aisles, glazing collision & place names
+	var d_w2 := ph.move_player(Vector3(-29.55, 4.05, 38.8), 0.0, 2.4)
+	var d_m1 := ph.move_player(Vector3(-10.65, 4.05, 38.8), 0.0, 2.4)
+	var d_m2 := ph.move_player(Vector3(1.35, 4.05, 38.8), 0.0, 2.4)
+	var d_e2 := ph.move_player(Vector3(29.55, 4.05, 38.8), 0.0, 2.4)
+	var doors_ok: bool = d_w2.z > 40.9 and d_m1.z > 40.9 and d_m2.z > 40.9 and d_e2.z > 40.9
+
+	var sw_2f := ph.move_player(Vector3(-22.0, 4.05, 47.6), 0.0, 1.3)
+	var sw_5f := ph.move_player(Vector3(6.0, 16.20, 48.0), 0.0, 0.9)
+	var slab_ok: bool = sw_2f.z > 48.6 and absf(sw_2f.y - 4.05) < 0.02 \
+		and sw_5f.z > 48.6 and absf(sw_5f.y - 16.20) < 0.02
+
+	var m1_col := ph.move_player(Vector3(-6.325, 4.05, 42.2), 0.0, 4.6)
+	var m1_row := ph.move_player(Vector3(-9.6, 4.05, 44.70), 8.8, 0.0)
+	var p5_row := ph.move_player(Vector3(-6.225, 16.20, 42.0), 0.0, 5.0)
+	var p5_ctr := ph.move_player(Vector3(-10.0, 16.20, 44.55), 9.0, 0.0)
+	var aisles_ok: bool = m1_col.z > 46.5 and m1_row.x > -1.0 \
+		and p5_row.z > 46.7 and p5_ctr.x > -1.2
+
+	var g_frost := ph.move_player(Vector3(-22.0, 4.05, 38.6), 0.0, 2.4)
+	var g_clear := ph.move_player(Vector3(-6.0, 4.05, 38.6), 0.0, 2.4)
+	var sight_blocked: bool = not ph.clear_sight(Vector3(-6.0, 5.5, 38.6), Vector3(-6.0, 5.5, 41.5))
+	var glass_ok: bool = g_frost.z < 39.5 and g_clear.z < 39.5 and sight_blocked
+
+	var j_names_ok: bool = str(sd.describe_place(Vector3(-22.0, 4.05, 48.9))["name"]).contains("西教师办公室") \
+		and str(sd.describe_place(Vector3(-6.0, 4.05, 44.55))["name"]).contains("数学建模室Ⅰ") \
+		and str(sd.describe_place(Vector3(6.0, 4.05, 44.55))["name"]).contains("数学建模室Ⅱ") \
+		and str(sd.describe_place(Vector3(22.0, 4.05, 48.9))["name"]).contains("东教师办公室") \
+		and str(sd.describe_place(Vector3(-6.0, 16.20, 48.9))["name"]).contains("力学实验室") \
+		and str(sd.describe_place(Vector3(6.0, 16.20, 48.9))["name"]).contains("电学实验室") \
+		and str(sd.describe_place(Vector3(22.0, 16.20, 48.9))["name"]).contains("5F 东教师办公室")
+	report.call("jinde_2f_5f_rooms", doors_ok and slab_ok and aisles_ok and glass_ok and j_names_ok,
+		"doors=%s(%.2f,%.2f,%.2f,%.2f) slab=%s(%.2f/%.2f) aisles=%s(m1=%.2f,%.2f p5=%.2f,%.2f) glass=%s(%.2f,%.2f,sight=%s) names=%s" % [
+			str(doors_ok), d_w2.z, d_m1.z, d_m2.z, d_e2.z,
+			str(slab_ok), sw_2f.z, sw_5f.z,
+			str(aisles_ok), m1_col.z, m1_row.x, p5_row.z, p5_ctr.x,
+			str(glass_ok), g_frost.z, g_clear.z, str(sight_blocked),
+			str(j_names_ok),
+		])
 
 	return failures.is_empty()
 

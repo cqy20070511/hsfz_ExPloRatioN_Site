@@ -97,7 +97,7 @@ export function roomMedia(w,side,title,F,chalk){
            if(meeting||lesson==='interactive')for(const j of [-1,1])
              w.beam(x+s*(W/2+.018),Y+j*(H/2+.01),.099,x+s*(W/2+.018),Y+j*(H/2+.01),.111,.01,'#6d6c64',8)
          }
-         w.box(x,Y-H/2-.03,.109,W+.085,.029,.114,'#b7af9f',0,'paint')
+         w.box(x,Y-H/2-.03,.103,W+.085,.029,.102,'#b7af9f',0,'paint')
          w.box(x,Y-H/2-.01,.16,W+.085,.029,.012,'#c4c2b6',0,'steel')
          photo(w,src,false,x,Y,.08,W,H)
        })

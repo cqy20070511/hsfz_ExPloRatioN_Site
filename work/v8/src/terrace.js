@@ -41,7 +41,7 @@ export function fitBalconies(w,Y,f){
     w.add(base,0,Y-.206,0,1,1,1,'#dac4a5',0,'granite')
     w.add(base,0,Y-.309,0,.894,.55,.894,'#e3dccd',0,'ceramic')
     w.add(mat,0,Y-.003,0,1,1,1,'#c4d1ce',0,'floor')
-    w.add(outer,0,Y-.159,0,1,1.033,1,tile,0,'ceramic')
+    w.add(outer,0,Y-.001,0,1,.875,1,tile,0,'ceramic')
     w.add(inner,0,Y,0,1,.874,1,tile,0,'ceramic')
     w.add(top,0,Y+.871,0,1,1,1,'#e3ddcf',0,'granite')
     w.add(shadow,0,Y-.198,0,1,1,1,'#82654b')

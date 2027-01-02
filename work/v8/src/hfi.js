@@ -1,3 +1,4 @@
+import * as T from 'three'
 // 石牌 · 奥翔楼. West entrance (101,30) faces the garden and SE lift.
 // The three public floors use a common, open return stair.
 export function hfiHeight(x,z,prev) {
@@ -23,11 +24,19 @@ export function international(w){
  const pipe=(a,k,r=.033,c=grey)=>w.beam(...a,...k,r,c,9,'brushed')
  const sign=(s,x,y,z,d,h,c=white,g='transparent',a=0)=>w.sign(s,x,y,z,d,h,c,g,a)
  const glow=(x,y,z,d=2.4)=>b(x,y,z,d,.065,.205,'#fff8d9','light')
+ const fanShape = new T.Shape()
+ fanShape.moveTo(1, 0)
+ for (let i = 1; i <= 22; i++) {
+   const a = i * pi / 22
+   fanShape.lineTo(Math.cos(a), Math.sin(a))
+ }
+ fanShape.closePath()
+ const fanArch = new T.ExtrudeGeometry(fanShape, { depth: 1, bevelEnabled: false })
  function fan(x,y,z,r,h){
    b(x,y-h/2,z,r*2,h,.104,dark,'glass')
+   w.add(fanArch,x,y,z-.049,r,r,.098,'#34585e',0,'glass')
    for(let i=0;i<22;i++){
     const a=(i+.5)*pi/22
-    b(x+r*.5*Math.cos(a),y,z,.055+r*Math.sin(a)*pi/22,r*Math.sin(a)*2,.098,'#34585e','glass')
     if(i%5===0)pipe([x,y,z+.08],[x+r*Math.cos(a),y+r*Math.sin(a),z+.08],.04,white)
     pipe([x+r*Math.cos(a-pi/44),y+r*Math.sin(a-pi/44),z+.07],[x+r*Math.cos(a+pi/44),y+r*Math.sin(a+pi/44),z+.07],.06,white)
    }
@@ -193,7 +202,6 @@ export function international(w){
    }
    for(let s of sides){
     wall(-2.96,y+h/2,s<0?-6.93:-1.958,6.93,h,.14,white)
-    wall(-6.466,y+h/2,-4.45,.148,h,4.99,white)
     if(s<0){
       b(-3,y+1.73,-1.827,6.52,2.662,.074,ink)
       sign(j?'H F I    /    '+(j+1)+' F':'CLASS OF 2025',-3,y+2.694,-1.78,4.95,.469,gold)
@@ -206,6 +214,7 @@ export function international(w){
       if(j)sign('HUA FU INTERNATIONAL',-3,y+1.55,-1.77,5.28,.467,white)
     }
    }
+   wall(-6.466,y+h/2,-4.45,.148,h,4.99,white)
    if(j===2)wall(.452,y+.56,-3.21,.104,1.12,2.4,ink)
    wall(4.35,y+h/2,-1.873,3.7,h,.162,white)
    // preserve clear stair access on the right of the graduation wall

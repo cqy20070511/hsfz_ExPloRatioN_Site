@@ -27,11 +27,12 @@ export const sites=[
   ['西阶梯教室','格物楼西侧',-33.5,-43.18,1.047,0,-40,-52],
   ['宿舍样间','自华园',108.57,-29.84,0,0,113,-33],
   ['东阶梯教室','格物楼东侧',33.5,-43.18,-1.047,0,43,-52],
-  ['物理实验室','进德楼五层',-3.18,44,-pi/2,5,-15,56],
-  ['教师办公室','进德楼东二层',30.64,44,-pi/2,2,17,56],
+  ['物理实验室','进德楼五层',-3.18,44.55,-pi/2,5,-6,56],
+  ['教师办公室','进德楼东二层',30.64,44.55,-pi/2,2,22,56],
   ['奥翔楼','国际部大堂',119,35.62,0,0,118,31],
   ['德政楼','北门厅',-79,42,pi,0,-81,55],
   ['聚菁园','德政楼内院',-94,44,pi,0,-103,50],
+  ['数学建模室','进德楼二层',-2.5,44.55,-pi/2,2,-6,56],
 ]
 for(const id of [12,17]){
   const r=sites[id]
@@ -44,7 +45,11 @@ export function place(p){
   const balc=y>3.9&&balconyAt(x,z)
   if(balc)return [(x>0?'东 ':'西 ')+((1+Math.round(y/4.05))*100+balc.i+1)+' · 小阳台',x>0?4:3]
   const level=Math.round(y/4.05)+1
-  if(z>=39.75&&z<48.4&&a<32&&(level===5||level===2&&x>16))return ['进德楼 · '+level+'F '+(x>0?'东 ':'西 ')+(a<16?'物理实验室':'教师办公室'),a<16?21:22]
+  if(z>=39.75&&z<49.5&&a<32&&(level===5||level===2)){
+    if(a>=12)return ['进德楼 · '+level+'F '+(x>0?'东':'西')+'教师办公室',22]
+    if(level===2)return ['进德楼 · 2F 数学建模室'+(x<0?'Ⅰ':'Ⅱ'),26]
+    return ['进德楼 · 5F '+(x<0?'力学':'电学')+'实验室',21]
+  }
   if(x>=94.55&&x<101&&Math.abs(z-30)<7)return ['奥翔楼 · 西门',23]
   if(x>=61&&x<94.55&&z>=17&&z<49)return [x>90&&Math.abs(z-25)<2?'奥翔楼 · 花坛边':'奥翔楼 · 校友园',-1]
   if(x>=101&&x<=176&&z>=23&&z<=37.4){
@@ -116,7 +121,7 @@ function drawMapTerrain(g,showBigLabels){
   }
   const disk=(x,z,r,c)=>rect(x,z,r*2,r*2,c,0,r)
   const label=(str,x,z,col,size)=>{
-    g.font='bold '+size+'px "Noto Sans CJK SC","WenQuanYi Zen Hei","Microsoft YaHei","PingFang SC",sans-serif';g.fillStyle=col;g.fillText(str,x,z)
+    g.font='bold '+size+'px "CampusWenKai","LXGW WenKai Screen","Noto Sans CJK SC","WenQuanYi Zen Hei",sans-serif';g.fillStyle=col;g.fillText(str,x,z)
   }
   const paper='#f9f6e8',roof='#829e99',dark='#315657',green='#a4c587'
   rect(0,0,1200,1200,'#e3e4d4')
@@ -205,7 +210,7 @@ export function drawMap(canvas,p,yaw,collected,big=false){
     else if(done)label('✓',X,Z,'#fff',4.5)
     else disk(X,Z,1.12,'#fff')
     if(!big&&(i<7||i>=24)&&Math.hypot(X-p.x,Z-p.z)<55){
-      g.font='bold 7.8px "Noto Sans CJK SC","WenQuanYi Zen Hei","Microsoft YaHei","PingFang SC",sans-serif';g.lineWidth=1.47;g.strokeStyle=paper;g.strokeText(name,X,Z+8.35)
+      g.font='bold 7.8px "CampusWenKai","LXGW WenKai Screen","Noto Sans CJK SC","WenQuanYi Zen Hei",sans-serif';g.lineWidth=1.47;g.strokeStyle=paper;g.strokeText(name,X,Z+8.35)
       label(name,X,Z+8.35,dark,7.8)
     }
   })

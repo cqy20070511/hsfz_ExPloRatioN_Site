@@ -265,8 +265,8 @@ export function bell(w){
   w.group('红砖钟亭')
   w.at(-92.5,5,0,()=>{
     w.box(0,15.92,0,6.63,7.95,6.65,'#ae5241',0,'tiles')
-    const base=w.now.tiles.p.length
-    w.box(0,19.37,0,6.63,14.79,6.65,'#ae5241',0,'tiles')
+    w.elevate(7.76,()=>{
+    w.box(0,19.45,0,6.63,14.63,6.65,'#ae5241',0,'tiles')
     for(let y of [13.51,19.07,24.67,26.63,28.89])w.box(0,y,0,6.95,.215,6.95,C,0,'ceramic')
     for(let i=0;i<4;i++)w.at(0,0,i*pi/2,()=>{
       w.tilt(0,25.76,3.379,1.046,1.046,.114,C,0,pi/4)
@@ -285,8 +285,6 @@ export function bell(w){
     w.box(0,31.032,0,7.15,.283,7.15,'#322c2b')
     w.at(0,0,pi/4,()=>w.cyl(0,31.89,0,.079,5.695,2.046,'#5c626c',4,'metal'))
     w.cyl(0,33.304,0,.017,.078,1.46,'#4c4847',8)
-    for(const [key,batch] of Object.entries(w.now)){
-      for(let j=(key==='tiles'?base:0)+1;j<batch.p.length;j+=3)batch.p[j]+=7.76
-    }
+    })
   })
 }

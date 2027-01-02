@@ -501,7 +501,7 @@ func sample_height(x: float, z: float, prev_y: float) -> float:
 		return float(s)
 	if prev_y > 3.6:
 		var lvl := STOREY * float(_nearest(prev_y / STOREY, 5))
-		if a < 32.0 and z >= 37.32 and z <= 48.6:
+		if a < 32.0 and z >= 37.32 and z <= 49.7:
 			return lvl
 		if a >= 25.5 and a <= 36.66 and z >= -34.03 and z <= -21.92:
 			return lvl + RISE

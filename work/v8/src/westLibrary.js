@@ -62,7 +62,7 @@ export function librarySkin(w){
   glazing(w)
   const b=(...a)=>w.box(...a)
   w.group('图书馆 · 南门与幕墙')
-  b(-94,1.192,15,38,2.407,26,'#8d8d82',0,'granite')
+  b(-94,1.18125,15,38,2.3855,26,'#8d8d82',0,'granite')
   w.elevate(2.4,()=>{
     b(-94,4.39,15,38.12,.36,26.1,frost)
     w.wall(-112.8,2.14,15,.28,4.22,26,frost)

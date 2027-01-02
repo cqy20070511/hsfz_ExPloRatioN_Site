@@ -26,7 +26,7 @@ var _mirror_quality: int = 2 # 0=off, 1=medium(512x288 no MSAA), 2=high(1024x576
 func _ready() -> void:
 	process_priority = 10
 	var refl_env: Environment = weather.create_lightweight_reflect_env() if weather != null else null
-	_mirror_vp = _create_reflect_vp("MirrorReflectVP", MIRROR_VP_SIZE, Viewport.MSAA_2X, 0xFFFBD, refl_env)
+	_mirror_vp = _create_reflect_vp("MirrorReflectVP", MIRROR_VP_SIZE, Viewport.MSAA_2X, 0x7FFBD, refl_env)
 	_mirror_cam = _mirror_vp.get_child(0) as Camera3D
 	_mirror_cam.keep_aspect = Camera3D.KEEP_HEIGHT
 

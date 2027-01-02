@@ -39,9 +39,9 @@ export function meetingRoom(w,level) {
   }
   // Belt below and pelmet above the exterior windows. Do not put opaque
   // glass faces over the cut-outs. Keep a view out between the drapes.
-  box(0,.485,5.515,17.72,.85,.12,plaster)
-  box(0,.92,5.448,17.72,.04,.242,'#d7bda4','stone')
-  box(0,3.21,5.51,17.72,.66,.14,plaster)
+  box(0,.485,5.4805,17.72,.85,.051,plaster)
+  box(0,.92,5.4165,17.72,.04,.179,'#d7bda4','stone')
+  box(0,3.21,5.473,17.72,.66,.066,plaster)
   box(0,3.08,5.29,17.72,.36,.276,plaster)
   function drape(width,n) {
     // Facing +Z, each shallow V is a pair of folds.

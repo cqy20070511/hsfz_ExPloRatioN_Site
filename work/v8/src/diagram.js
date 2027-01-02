@@ -30,7 +30,7 @@ export function diagram(canvas,fl,p,yaw=0,drawStatus=true){
   }
   function text(str,x,z,size,color=ink,weight=600){
     g.save();g.translate(x,z);g.scale(1/K,1/K)
-    g.font=weight+' '+Math.round(size*K)+'px "Noto Sans CJK SC","WenQuanYi Zen Hei","Microsoft YaHei","PingFang SC",sans-serif'
+    g.font=weight+' '+Math.round(size*K)+'px "CampusWenKai","LXGW WenKai Screen","Noto Sans CJK SC","WenQuanYi Zen Hei",sans-serif'
     g.fillStyle=color;g.fillText(str,0,0);g.restore()
   }
   function arrow(x,z,u,v,c,w=.31,h=.69){
@@ -64,13 +64,18 @@ export function diagram(canvas,fl,p,yaw=0,drawStatus=true){
   rect(0,upper?38.58:39.05,65,upper?2.15:3.2,hall,line)
   if(upper){
     if(fl===5||fl===2){
-      for(const s of fl===5?[-1,1]:[1]){
-        rect(s*23.5,44,15,8.1,room,line)
-        text('教师办公室',s*23.5,44,1.78,well)
+      for(const s of [-1,1]){
+        rect(s*22,44.55,19.6,9.2,room,line)
+        text('教师办公室',s*22,44.55,1.9,well)
       }
-      if(fl===5){rect(0,44,31.5,8.1,'#457a98',line);text('进德楼 · 物理实验室',0,44,2.04,well)}
-      else text('进 德 楼',-6,44.2,2.7,ink)
-    }else text('进 德 楼',0,44.2,2.7,ink)
+      if(fl===5){
+        rect(-6,44.55,11.6,9.2,'#457a98',line);text('力学实验室',-6,44.55,1.72,well)
+        rect(6,44.55,11.6,9.2,'#457a98',line);text('电学实验室',6,44.55,1.72,well)
+      }else{
+        rect(-6,44.55,11.6,9.2,'#428aa6',line);text('数学建模Ⅰ',-6,44.55,1.72,well)
+        rect(6,44.55,11.6,9.2,'#428aa6',line);text('数学建模Ⅱ',6,44.55,1.72,well)
+      }
+    }else text('进 德 楼',0,44.55,2.7,ink)
     text('连　廊',0,38.64,1.67,jade)
     for(let s of [-1,1])path([[4*s,38.6],[26*s,38.6]],line,.13,[.72,.58])
   }else{

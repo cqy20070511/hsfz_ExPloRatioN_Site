@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, ambient_light_disabled;
+render_mode cull_disabled, unshaded;
 
 // Lightweight Low-tier water shader: intentionally omits hint_screen_texture and
 // hint_depth_texture so Godot skips full-screen copy passes on integrated GPUs.
@@ -14,6 +14,9 @@ uniform float u_night = 0.0;
 uniform int u_rain_ripple_layers = 1;
 uniform vec3 u_deep_color : source_color = vec3(0.042, 0.095, 0.068);
 uniform vec3 u_shallow_color : source_color = vec3(0.115, 0.190, 0.132);
+uniform float u_body_light = 0.58;
+uniform vec3 u_body_tint = vec3(1.0, 1.0, 1.0);
+uniform float u_refl_gain = 0.86;
 
 varying vec3 v_world_pos;
 
@@ -81,13 +84,16 @@ void fragment() {
 	vec2 wg = wave_grad(wp, t);
 	vec3 w_norm = normalize(vec3(-wg.x, 1.0, -wg.y));
 
+	float ripple_crest = 0.0;
 	if (u_rain > 0.05 && u_rain_ripple_layers >= 1 && view_dist < 30.0) {
 		float rain_fade = 1.0 - smoothstep(10.0, 30.0, view_dist);
 		float under_bridge = (1.0 - smoothstep(1.65, 2.05, abs(wp.x))) * (1.0 - smoothstep(10.8, 11.4, abs(wp.y)));
 		float shelter = 1.0 - under_bridge;
 		if (shelter > 0.01) {
 			vec2 r_off = rain_ring_layer(wp, t, 1.85) * 0.19;
-			w_norm = normalize(w_norm + vec3(r_off.x, 0.0, r_off.y) * u_rain * rain_fade * shelter);
+			float rip_amp = u_rain * rain_fade * shelter;
+			ripple_crest = clamp(length(r_off) * rip_amp * 1.35, 0.0, 1.0);
+			w_norm = normalize(w_norm + vec3(r_off.x, 0.0, r_off.y) * rip_amp * (1.0 + 0.24 * u_night));
 		}
 	}
 
@@ -98,7 +104,7 @@ void fragment() {
 	float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.5);
 
 	vec3 body_col = mix(u_shallow_color, u_deep_color, 0.55);
-	body_col *= mix(1.0, 0.06, u_night) * mix(1.0, 0.78, u_rain * 0.65);
+	body_col *= u_body_tint * u_body_light;
 
 	vec3 cam_world = INV_VIEW_MATRIX[3].xyz;
 	vec3 world_inc = normalize(v_world_pos - cam_world);
@@ -109,17 +115,14 @@ void fragment() {
 	vec3 cube_col = mix(vec3(0.22, 0.27, 0.30), vec3(0.020, 0.026, 0.042), u_night);
 	if (u_has_cube) {
 		vec3 corr_dir = box_project_open_sky(v_world_pos, world_refl, u_probe_pos, u_box_min, u_box_max);
-		float rough_mip = mix(0.25, 1.05, u_rain * 0.65);
+		float rough_mip = mix(0.16, 0.58, u_rain * 0.65);
 		cube_col = textureLod(u_env_cube, corr_dir, rough_mip).rgb;
 	}
 
 	float refl_luma = dot(cube_col, vec3(0.2126, 0.7152, 0.0722));
 	vec3 refl_tuned = mix(cube_col, vec3(refl_luma), 0.14) * vec3(1.0, 0.99, 0.91);
-	float refl_w = clamp(fresnel, 0.04, 0.94);
+	float ring_fresnel = ripple_crest * (0.075 + 0.055 * u_night);
+	float refl_w = clamp(fresnel + ring_fresnel, 0.04, 0.94);
 
-	ALBEDO = vec3(0.0);
-	EMISSION = mix(body_col, refl_tuned * 0.86, refl_w);
-	ROUGHNESS = mix(0.045, 0.135, u_rain * 0.68);
-	METALLIC = 0.0;
-	SPECULAR = 0.65;
+	ALBEDO = mix(body_col, refl_tuned * u_refl_gain, refl_w);
 }

@@ -11,7 +11,9 @@ Usage:
   python3 tools/buildGodotAssets.py [--force]
 """
 import argparse
+import copy
 import hashlib
+import heapq
 import json
 import math
 import re
@@ -20,7 +22,7 @@ import struct
 import subprocess
 import time
 import zlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -78,14 +80,14 @@ LIBRARY_KEYS = ("图书馆", "体育馆", "礼堂", "游泳")
 # Indoor detail keywords (kept strictly for interior furnishings; architectural shells split into campus_shell)
 INDOOR_KEYS = (
     "内饰", "课室", "东侧三室", "东侧四室", "学室",
-    "板报与课件", "小办公室", "教师办公室", "物理实验室", "化学实验室", "生物实验室",
+    "板报与课件", "小办公室", "教师办公室", "数学建模室", "物理实验室", "化学实验室", "生物实验室",
     "师生食堂 · 小卖部", "锦鲤",
     "东503", "东404", "东505",
 )
 ALWAYS_SHELL_MATS = {
     "mosaic", "plaster", "granite", "ceramic", "floor", "tiles",
     "terrazzo", "stone", "reeds", "runner",
-    "glazing", "glass", "jindeGlass", "食堂 · 透明玻璃", "stairGlass", "liftGlass",
+    "glazing", "glass", "jindeGlass", "jindeFrame", "食堂 · 透明玻璃", "stairGlass", "liftGlass",
     "wood", "canopy",
 }
 LARGE_SHELL_MATS = {
@@ -101,11 +103,11 @@ OCCLUDER_MATS = {
 }
 HALL_INDOOR_KEYS = ("体育馆", "礼堂", "食堂", "图书馆", "格物楼", "进德楼", "板报与课件")
 SHELL_CELL_M = 48.0
-DETAIL_CELL_M = 64.0
+DETAIL_CELL_M = 20.0
 OUTER_CELL_M = 128.0
-INDOOR_CELL_M = 24.0
+INDOOR_CELL_M = 10.0
 INDOOR_FLOOR_H = 4.05
-SHELL_DETAIL_MAX_AREA = 0.020
+SHELL_DETAIL_MAX_AREA = 0.060
 NON_SHADOW_MAT_FLAGS = MAT_TRANSPARENT | MAT_UNLIT | MAT_LIGHT | MAT_ADDITIVE_BEAM
 
 
@@ -1001,6 +1003,455 @@ def compute_prim_tangents(pos: np.ndarray, norm: np.ndarray, uv_gl: np.ndarray, 
     return pack_snorm8x4(t_out[:, 0], t_out[:, 1], t_out[:, 2], sgn)
 
 
+def _build_night_off_boxes() -> list[list[float]]:
+    """Deterministic 20:15 evening-study dark classroom/lab boxes (<= 32; strictly interior ceilings only)."""
+    wing_fl_y = {
+        2: (4.2, 8.1),
+        3: (8.2, 12.2),
+        4: (12.3, 16.2),
+        5: (16.3, 20.3),
+        6: (20.4, 24.4),
+    }
+    wing_bay_xz = {
+        0: (38.0, 48.0, -20.0, -10.2),
+        1: (38.0, 48.0, -8.4, 1.4),
+        2: (38.0, 48.0, 3.2, 13.0),
+        3: (38.0, 48.0, 14.8, 24.6),
+        4: (20.2, 30.0, 16.8, 26.8),
+    }
+    boxes: list[list[float]] = []
+    # EastWing (7/25 off): 东202, 东301, 东305, 东404, 东405, 东502, 东603
+    for fl, bay in ((2, 1), (3, 0), (3, 4), (4, 3), (4, 4), (5, 1), (6, 2)):
+        ax0, ax1, z0, z1 = wing_bay_xz[bay]
+        y0, y1 = wing_fl_y[fl]
+        boxes.append([ax0, y0, z0, ax1, y1, z1])
+    # WestWing (9/25 off): 西205, 西301, 西302, 西304, 西305, 西404, 西405, 西501, 西602
+    for fl, bay in ((2, 4), (3, 0), (3, 1), (3, 3), (3, 4), (4, 3), (4, 4), (5, 0), (6, 1)):
+        ax0, ax1, z0, z1 = wing_bay_xz[bay]
+        y0, y1 = wing_fl_y[fl]
+        boxes.append([-ax1, y0, z0, -ax0, y1, z1])
+    # Gewu side lab bays (8/16 off; z in [-57.5, -45.5], clear of corridor at z=-43.57)
+    gewu_fl_y = {
+        2: (4.2, 8.1),
+        3: (8.2, 12.1),
+        4: (12.2, 16.1),
+        5: (16.2, 20.1),
+    }
+    gewu_bay_x = {
+        "W_out": (-27.5, -19.5),
+        "W_in": (-18.5, -11.0),
+        "E_in": (11.0, 18.5),
+        "E_out": (19.5, 27.5),
+    }
+    for fl, bays_off in ((2, ("W_out", "E_out")), (3, ("W_in", "E_in")), (4, ("W_out", "E_in")), (5, ("W_in", "E_out"))):
+        y0, y1 = gewu_fl_y[fl]
+        for bname in bays_off:
+            x0, x1 = gewu_bay_x[bname]
+            boxes.append([x0, y0, -57.5, x1, y1, -45.5])
+    assert len(boxes) <= 32, f"Too many night_off_boxes: {len(boxes)}"
+    return boxes
+
+
+def _find_wing_teaching_bay(wx: float, wz: float) -> int:
+    """Analytical teaching-room bay index (0..4) matching SceneData.find_teaching_room_at, or -1."""
+    v_world = 38.0 - abs(wx)
+    t = wz - 3.0
+    plan_scale = 0.95
+    plan_pitch = 11.57
+    c30 = math.cos(math.radians(30.0))
+    s30 = math.sin(math.radians(30.0))
+    c34 = math.cos(math.radians(34.0))
+    s34 = math.sin(math.radians(34.0))
+    for i in range(5):
+        q = -1 if i == 4 else 1
+        start = 10.49 if i == 4 else (-20.24 + plan_pitch * float(i))
+        base = 7.78 if i == 4 else 0.0
+        ca, sa = (c34, s34) if i == 4 else (c30, s30)
+        end_v = 10.04 if i == 4 else ((24.22 - start) if i == 3 else plan_pitch)
+        dt = (t - start) if q > 0 else (end_v + start - t)
+        dv = (v_world - base) * float(q) - 1.04
+        u = (ca * dt - sa * dv) / plan_scale - 5.0
+        v = (sa * dt + ca * dv) / plan_scale + 2.27
+        if abs(u) < 5.05 and -6.08 <= v <= 2.35:
+            return i
+    return -1
+
+
+def classify_shell_tier(top_name: str, wx: float, wz: float) -> tuple[str, float, float]:
+    """Return (cell_prefix, grid_m, target_density_px_m) for opaque lightmapped Shell (bt=1)."""
+    if "进德楼" in top_name or (-35.0 <= wx <= 35.0 and 35.0 <= wz <= 56.0):
+        return ("Shell_Jinde", 24.0, 8.0)
+    if "格物楼" in top_name or (-30.0 <= wx <= 30.0 and -62.0 <= wz <= -38.0):
+        return ("Shell_Gewu", 24.0, 8.0)
+    if ("致知楼" in top_name or "东南" in top_name or "东北" in top_name) and (19.0 <= wx <= 48.0 and -36.0 <= wz <= 44.0):
+        return ("Shell_East", 32.0, 4.0)
+    if ("修业楼" in top_name or "西南" in top_name or "西北" in top_name) and (-48.0 <= wx <= -19.0 and -36.0 <= wz <= 44.0):
+        return ("Shell_West", 32.0, 4.0)
+    if any(k in top_name for k in ("自华园", "奥翔楼", "德政楼", "聚菁园", "体育馆", "礼堂", "图书馆", "师生食堂", "食堂", "阶梯教室", "看台", "宿舍")):
+        return ("Shell_Bldg", 48.0, 2.0)
+    if "聚清园" in top_name or (-24.0 <= wx <= 24.0 and -24.0 <= wz <= 24.0):
+        return ("Shell_Site", 48.0, 2.0)
+    return ("Shell_Site", 48.0, 1.2)
+
+
+def _unwrap_prim_6axis(vp: np.ndarray, vn: np.ndarray, vu: np.ndarray, ix: np.ndarray):
+    """Split vertices across 6 dominant-normal charts and pack cleanly into [0, 1]^2."""
+    tris = ix.reshape(-1, 3)
+    fn = np.cross(vp[tris[:, 1]] - vp[tris[:, 0]], vp[tris[:, 2]] - vp[tris[:, 0]])
+    ax = np.argmax(np.abs(fn), axis=1)
+    sgn = np.where(fn[np.arange(tris.shape[0]), ax] >= 0.0, 0, 1)
+    chart_ids = ax * 2 + sgn
+    present = sorted(int(c) for c in np.unique(chart_ids))
+    n_ch = len(present)
+    cols = 1 if n_ch == 1 else (2 if n_ch <= 4 else 3)
+    rows = int(math.ceil(n_ch / float(cols)))
+    cw = 1.0 / float(cols)
+    ch = 1.0 / float(rows)
+    pad = 0.06
+
+    out_p = []
+    out_n = []
+    out_u = []
+    out_uv2 = []
+    out_ix = []
+    v_cursor = 0
+    for slot, cid in enumerate(present):
+        tsel = np.nonzero(chart_ids == cid)[0]
+        sub_t = tris[tsel]
+        uniq, inv = np.unique(sub_t.ravel(), return_inverse=True)
+        cp = vp[uniq]
+        out_p.append(cp)
+        out_n.append(vn[uniq])
+        out_u.append(vu[uniq])
+        d_ax = cid // 2
+        if d_ax == 0:
+            pu, pv = cp[:, 2], cp[:, 1]
+        elif d_ax == 1:
+            pu, pv = cp[:, 0], cp[:, 2]
+        else:
+            pu, pv = cp[:, 0], cp[:, 1]
+        umin, umax = float(pu.min()), float(pu.max())
+        vmin, vmax = float(pv.min()), float(pv.max())
+        uspan = max(umax - umin, 1e-4)
+        vspan = max(vmax - vmin, 1e-4)
+        gx = slot % cols
+        gy = slot // cols
+        u_lo = (gx + pad) * cw
+        v_lo = (gy + pad) * ch
+        us = (1.0 - 2.0 * pad) * cw
+        vs = (1.0 - 2.0 * pad) * ch
+        cuv2 = np.empty((uniq.shape[0], 2), dtype=np.float32)
+        cuv2[:, 0] = u_lo + ((pu - umin) / uspan) * us
+        cuv2[:, 1] = v_lo + ((pv - vmin) / vspan) * vs
+        out_uv2.append(cuv2)
+        out_ix.append((inv.astype(np.uint32) + np.uint32(v_cursor)))
+        v_cursor += int(uniq.shape[0])
+
+    return (
+        np.concatenate(out_p, axis=0).astype(np.float32),
+        np.concatenate(out_n, axis=0).astype(np.float32),
+        np.concatenate(out_u, axis=0).astype(np.float32),
+        np.concatenate(out_uv2, axis=0).astype(np.float32),
+        np.concatenate(out_ix, axis=0).astype(np.uint32),
+    )
+
+
+def _simplify_prim_shared_verts(
+    pts: np.ndarray,
+    nrms: np.ndarray,
+    uvs: np.ndarray,
+    idx_cw: np.ndarray,
+    target_ratio: float,
+    max_norm_err: float,
+    min_dot_n: float = 0.25,
+) -> np.ndarray:
+    """Position-grouped Garland-Heckbert QEM half-edge collapse preserving shared LOD0 vertices, hard normal seams, UV seams, and open boundaries."""
+    n_tris_in = int(idx_cw.shape[0]) // 3
+    if n_tris_in <= 6:
+        return idx_cw
+    pmin = pts.min(axis=0)
+    pmax = pts.max(axis=0)
+    span = float(max(np.max(pmax - pmin), 1e-5))
+    npos = ((pts - pmin) / span).astype(np.float64)
+    uv_span = float(np.max(uvs.max(axis=0) - uvs.min(axis=0))) if uvs.shape[0] > 0 else 0.0
+    check_uv = 0.2 < uv_span <= 1.25
+
+    qpos = np.round(npos * 1e5).astype(np.int64)
+    uq, first_idx, v_to_g_arr = np.unique(qpos, axis=0, return_index=True, return_inverse=True)
+    n_g = int(uq.shape[0])
+    if n_g <= 4:
+        return idx_cw
+    g_pos = [tuple(float(c) for c in row) for row in npos[first_idx]]
+    nrm_list = [tuple(float(c) for c in row) for row in nrms]
+    uv_list = [tuple(float(c) for c in row) for row in uvs]
+    g_verts: list[list[int]] = [[] for _ in range(n_g)]
+    for vi, gi in enumerate(v_to_g_arr.tolist()):
+        g_verts[gi].append(vi)
+
+    tris_v = idx_cw.reshape(-1, 3).tolist()
+    v_to_g = v_to_g_arr.tolist()
+    tris_g = [[v_to_g[a], v_to_g[b], v_to_g[c]] for a, b, c in tris_v]
+
+    quadrics = [[0.0] * 10 for _ in range(n_g)]
+    g_tris: list[set[int]] = [set() for _ in range(n_g)]
+    edge_counts: dict[tuple[int, int], int] = {}
+    tri_alive = [True] * n_tris_in
+
+    def add_plane_quadric(q: list[float], nx: float, ny: float, nz: float, d: float, w: float):
+        q[0] += w * nx * nx
+        q[1] += w * nx * ny
+        q[2] += w * nx * nz
+        q[3] += w * nx * d
+        q[4] += w * ny * ny
+        q[5] += w * ny * nz
+        q[6] += w * ny * d
+        q[7] += w * nz * nz
+        q[8] += w * nz * d
+        q[9] += w * d * d
+
+    for ti in range(n_tris_in):
+        ga, gb, gc = tris_g[ti]
+        if ga == gb or gb == gc or ga == gc:
+            tri_alive[ti] = False
+            continue
+        g_tris[ga].add(ti)
+        g_tris[gb].add(ti)
+        g_tris[gc].add(ti)
+        ax, ay, az = g_pos[ga]
+        bx, by, bz = g_pos[gb]
+        cx, cy, cz = g_pos[gc]
+        e1x, e1y, e1z = bx - ax, by - ay, bz - az
+        e2x, e2y, e2z = cx - ax, cy - ay, cz - az
+        crx = e1y * e2z - e1z * e2y
+        cry = e1z * e2x - e1x * e2z
+        crz = e1x * e2y - e1y * e2x
+        area2 = math.sqrt(crx * crx + cry * cry + crz * crz)
+        if area2 > 1e-12:
+            inv_a = 1.0 / area2
+            nx, ny, nz = crx * inv_a, cry * inv_a, crz * inv_a
+            d = -(nx * ax + ny * ay + nz * az)
+            w = 0.5 * area2
+            add_plane_quadric(quadrics[ga], nx, ny, nz, d, w)
+            add_plane_quadric(quadrics[gb], nx, ny, nz, d, w)
+            add_plane_quadric(quadrics[gc], nx, ny, nz, d, w)
+        for u, v in ((ga, gb), (gb, gc), (gc, ga)):
+            ek = (u, v) if u < v else (v, u)
+            edge_counts[ek] = edge_counts.get(ek, 0) + 1
+
+    is_bnd_g = [False] * n_g
+    for ti in range(n_tris_in):
+        if not tri_alive[ti]:
+            continue
+        ga, gb, gc = tris_g[ti]
+        ax, ay, az = g_pos[ga]
+        bx, by, bz = g_pos[gb]
+        cx, cy, cz = g_pos[gc]
+        e1x, e1y, e1z = bx - ax, by - ay, bz - az
+        e2x, e2y, e2z = cx - ax, cy - ay, cz - az
+        crx = e1y * e2z - e1z * e2y
+        cry = e1z * e2x - e1x * e2z
+        crz = e1x * e2y - e1y * e2x
+        cl = math.sqrt(crx * crx + cry * cry + crz * crz)
+        if cl <= 1e-12:
+            continue
+        fnx, fny, fnz = crx / cl, cry / cl, crz / cl
+        for u, v in ((ga, gb), (gb, gc), (gc, ga)):
+            ek = (u, v) if u < v else (v, u)
+            if edge_counts.get(ek, 0) == 1:
+                is_bnd_g[u] = True
+                is_bnd_g[v] = True
+                ux, uy, uz = g_pos[u]
+                vx, vy, vz = g_pos[v]
+                evx, evy, evz = vx - ux, vy - uy, vz - uz
+                bnx = evy * fnz - evz * fny
+                bny = evz * fnx - evx * fnz
+                bnz = evx * fny - evy * fnx
+                bnl = math.sqrt(bnx * bnx + bny * bny + bnz * bnz)
+                if bnl > 1e-12:
+                    bnx /= bnl
+                    bny /= bnl
+                    bnz /= bnl
+                    bd = -(bnx * ux + bny * uy + bnz * uz)
+                    elen = math.sqrt(evx * evx + evy * evy + evz * evz)
+                    bw = 50.0 * elen
+                    add_plane_quadric(quadrics[u], bnx, bny, bnz, bd, bw)
+                    add_plane_quadric(quadrics[v], bnx, bny, bnz, bd, bw)
+
+    def match_group_map(g_drop: int, g_keep: int):
+        if is_bnd_g[g_drop] and not is_bnd_g[g_keep]:
+            return None
+        v_map: dict[int, int] = {}
+        keep_vs = g_verts[g_keep]
+        for vd in g_verts[g_drop]:
+            ndx, ndy, ndz = nrm_list[vd]
+            udu, udv = uv_list[vd]
+            best_w = -1
+            best_sc = -1e9
+            for wk in keep_vs:
+                nkx, nky, nkz = nrm_list[wk]
+                dn = ndx * nkx + ndy * nky + ndz * nkz
+                if dn < min_dot_n:
+                    continue
+                uku, ukv = uv_list[wk]
+                du = abs(udu - uku)
+                dv = abs(udv - ukv)
+                duv = du if du >= dv else dv
+                if check_uv and duv > 0.42:
+                    continue
+                sc = dn - 0.15 * duv
+                if sc > best_sc:
+                    best_sc = sc
+                    best_w = wk
+            if best_w < 0:
+                return None
+            v_map[vd] = best_w
+        return v_map
+
+    def eval_directed_cost(g_drop: int, g_keep: int) -> float:
+        if match_group_map(g_drop, g_keep) is None:
+            return 1e30
+        qd = quadrics[g_drop]
+        qk = quadrics[g_keep]
+        x, y, z = g_pos[g_keep]
+        q0 = qd[0] + qk[0]
+        q1 = qd[1] + qk[1]
+        q2 = qd[2] + qk[2]
+        q3 = qd[3] + qk[3]
+        q4 = qd[4] + qk[4]
+        q5 = qd[5] + qk[5]
+        q6 = qd[6] + qk[6]
+        q7 = qd[7] + qk[7]
+        q8 = qd[8] + qk[8]
+        q9 = qd[9] + qk[9]
+        qerr = (
+            x * (q0 * x + 2.0 * (q1 * y + q2 * z + q3))
+            + y * (q4 * y + 2.0 * (q5 * z + q6))
+            + z * (q7 * z + 2.0 * q8)
+            + q9
+        )
+        if qerr < 0.0:
+            qerr = 0.0
+        dx, dy, dz = g_pos[g_drop]
+        ex, ey, ez = dx - x, dy - y, dz - z
+        elen = math.sqrt(ex * ex + ey * ey + ez * ez)
+        return math.sqrt(qerr) + 0.015 * elen
+
+    g_ver = [0] * n_g
+    g_alive = [True] * n_g
+    heap: list[tuple[float, int, int, int, int]] = []
+
+    def push_edge(u: int, v: int):
+        if u == v or not g_alive[u] or not g_alive[v]:
+            return
+        c_uv = eval_directed_cost(u, v)
+        c_vu = eval_directed_cost(v, u)
+        if c_uv <= c_vu:
+            if c_uv < max_norm_err:
+                heapq.heappush(heap, (c_uv, u, v, g_ver[u], g_ver[v]))
+        else:
+            if c_vu < max_norm_err:
+                heapq.heappush(heap, (c_vu, v, u, g_ver[v], g_ver[u]))
+
+    for u, v in edge_counts.keys():
+        push_edge(u, v)
+
+    alive_cnt = sum(1 for a in tri_alive if a)
+    target_tris = max(4, int(round(n_tris_in * target_ratio)))
+
+    while heap and alive_cnt > target_tris:
+        cost, gd, gk, vd_ver, vk_ver = heapq.heappop(heap)
+        if cost >= max_norm_err:
+            break
+        if not g_alive[gd] or not g_alive[gk] or g_ver[gd] != vd_ver or g_ver[gk] != vk_ver:
+            continue
+        v_map = match_group_map(gd, gk)
+        if v_map is None:
+            continue
+
+        foldover = False
+        inc_d = list(g_tris[gd])
+        kx, ky, kz = g_pos[gk]
+        for ti in inc_d:
+            if not tri_alive[ti]:
+                continue
+            ga, gb, gc = tris_g[ti]
+            if ga == gk or gb == gk or gc == gk:
+                continue
+            p0x, p0y, p0z = g_pos[ga]
+            p1x, p1y, p1z = g_pos[gb]
+            p2x, p2y, p2z = g_pos[gc]
+            o1x, o1y, o1z = p1x - p0x, p1y - p0y, p1z - p0z
+            o2x, o2y, o2z = p2x - p0x, p2y - p0y, p2z - p0z
+            onx = o1y * o2z - o1z * o2y
+            ony = o1z * o2x - o1x * o2z
+            onz = o1x * o2y - o1y * o2x
+            ol2 = onx * onx + ony * ony + onz * onz
+            q0x, q0y, q0z = (kx, ky, kz) if ga == gd else (p0x, p0y, p0z)
+            q1x, q1y, q1z = (kx, ky, kz) if gb == gd else (p1x, p1y, p1z)
+            q2x, q2y, q2z = (kx, ky, kz) if gc == gd else (p2x, p2y, p2z)
+            n1x, n1y, n1z = q1x - q0x, q1y - q0y, q1z - q0z
+            n2x, n2y, n2z = q2x - q0x, q2y - q0y, q2z - q0z
+            nnx = n1y * n2z - n1z * n2y
+            nny = n1z * n2x - n1x * n2z
+            nnz = n1x * n2y - n1y * n2x
+            nl2 = nnx * nnx + nny * nny + nnz * nnz
+            if ol2 > 1e-24:
+                if nl2 <= 1e-24:
+                    foldover = True
+                    break
+                dot_nn = onx * nnx + ony * nny + onz * nnz
+                if dot_nn <= 0.0 or (dot_nn * dot_nn) < 0.0625 * ol2 * nl2:
+                    foldover = True
+                    break
+        if foldover:
+            continue
+
+        g_alive[gd] = False
+        qd = quadrics[gd]
+        qk = quadrics[gk]
+        for qi in range(10):
+            qk[qi] += qd[qi]
+        g_ver[gk] += 1
+        fallback_vk = g_verts[gk][0]
+
+        neighbors: set[int] = set()
+        for ti in inc_d:
+            if not tri_alive[ti]:
+                continue
+            tg = tris_g[ti]
+            tv = tris_v[ti]
+            for c_idx in range(3):
+                if tg[c_idx] == gd:
+                    tg[c_idx] = gk
+                    tv[c_idx] = v_map.get(tv[c_idx], fallback_vk)
+            ga, gb, gc = tg
+            if ga == gb or gb == gc or ga == gc:
+                tri_alive[ti] = False
+                alive_cnt -= 1
+                g_tris[ga].discard(ti)
+                g_tris[gb].discard(ti)
+                g_tris[gc].discard(ti)
+            else:
+                g_tris[gk].add(ti)
+                if ga != gk:
+                    neighbors.add(ga)
+                if gb != gk:
+                    neighbors.add(gb)
+                if gc != gk:
+                    neighbors.add(gc)
+        g_tris[gd].clear()
+        for nb in neighbors:
+            push_edge(gk, nb)
+
+    out_flat: list[int] = []
+    for ti in range(n_tris_in):
+        if tri_alive[ti]:
+            out_flat.extend(tris_v[ti])
+    if not out_flat:
+        return idx_cw[:3]
+    return np.asarray(out_flat, dtype=np.uint32)
+
+
 def export_parametric_campus(
     manifest: dict,
     tex_info: list,
@@ -1012,46 +1463,10 @@ def export_parametric_campus(
     baked_indices: np.ndarray,
     out_path: Path,
 ):
-    """Export all static campus shell + indoor geometry into Zstd-compressed SOA campus_param.bin."""
+    """Export all static campus shell + indoor geometry into Zstd-compressed SOA campus_param.bin v2 (with parametric Shell UV2)."""
     materials = manifest["materials"]
     baked_descs = manifest["bakedMeshes"]
     nodes = manifest["nodes"]
-
-    # 1. Build primitive tables with precomputed snorm8x4 local tangents
-    prim_descs_list = [
-        (int(pd["vertexOffset"]), int(pd["vertexCount"]), int(pd["indexOffset"]), int(pd["indexCount"]))
-        for pd in manifest["primDescs"]
-    ]
-    pv_src = expander.prim_verts  # (PV, 8)
-    pi_src = expander.prim_indices  # (PI,)
-    pv_tan = np.zeros((pv_src.shape[0],), dtype=np.uint32)
-    for pv_off, pv_cnt, pi_off, pi_cnt in prim_descs_list:
-        if pv_cnt > 0:
-            p = pv_src[pv_off : pv_off + pv_cnt]
-            ix = pi_src[pi_off : pi_off + pi_cnt]
-            pv_tan[pv_off : pv_off + pv_cnt] = compute_prim_tangents(p[:, 0:3], p[:, 3:6], p[:, 6:8], ix)
-
-    extra_pv_list = []
-    extra_tan_list = []
-    extra_pi_list = []
-    extra_inst_list = []
-    cur_pv_off = int(pv_src.shape[0])
-    cur_pi_off = int(pi_src.shape[0])
-
-    # 2. Build 2-level unique instance sub-ranges (zero duplication for shared lv2Chunks)
-    def inst_to_disk160(raw208_rows: np.ndarray, local_v_offs: np.ndarray, local_i_offs: np.ndarray) -> np.ndarray:
-        disk = np.empty((raw208_rows.shape[0], 160), dtype=np.uint8)
-        disk[:, 0:64] = raw208_rows[:, 0:64]
-        disk[:, 64:160] = raw208_rows[:, 112:208]
-        disk_u32 = disk.view(np.uint32).reshape(-1, 40)
-        disk_u32[:, 35] = local_v_offs.astype(np.uint32)
-        disk_u32[:, 36] = local_i_offs.astype(np.uint32)
-        return disk
-
-    raw_inst_all = expander.inst_f32.view(np.uint8).reshape(-1, 208)
-    disk_chunks = []
-    unique_inst_cursor = 0
-    chunk_subrange_cache = {}  # (chunk_idx, mode) -> list of subrange dicts
 
     def classify_node_mode(top_name: str, node_name: str, mat: dict) -> str:
         if top_name == "场地":
@@ -1072,6 +1487,112 @@ def export_parametric_campus(
             return "indoor"
         return "shell"
 
+    # 1. Pre-scan which primitives appear in opaque lightmapped Ground/Shell candidates, then build local UV2 + split primitives
+    orig_pd = [
+        (int(pd["vertexOffset"]), int(pd["vertexCount"]), int(pd["indexOffset"]), int(pd["indexCount"]))
+        for pd in manifest["primDescs"]
+    ]
+    pv_src = expander.prim_verts  # (PV, 8)
+    pi_src = expander.prim_indices  # (PI,)
+
+    excl_lm_flags = MAT_TRANSPARENT | MAT_MIRROR | MAT_WATER | MAT_FOLIAGE | MAT_LIGHT | MAT_ALPHA_TEST | MAT_ADDITIVE_BEAM | MAT_UNLIT
+    lm_cand_pids = set()
+    for ni, n in static_nodes:
+        if n["chunkType"] != 1:
+            continue
+        top_name = top_ancestor_name_fn(ni)
+        mat = materials[int(n["materialIndex"])]
+        mname = mat["name"]
+        mflags = int(mat["flags"])
+        if (mflags & excl_lm_flags) != 0 or mname in ("glass", "jindeGlass", "water", "mirror", "light", "教室 · 灯片与投影", "canopy", "hedge", "leaf"):
+            continue
+        if top_name in ("天际线", "校界"):
+            continue
+        mode = classify_node_mode(top_name, n["name"], mat)
+        if mode not in ("ground", "shell", "split"):
+            continue
+        ch = expander.chunks[int(n["chunkIndex"])]
+        st = int(ch["instanceOffset"])
+        ct = int(ch["instanceCount"])
+        if ct > 0:
+            lm_cand_pids.update(int(x) for x in np.unique(expander.inst_u32[st : st + ct, 46]))
+
+    prim_descs_list = []
+    pv_parts = []
+    uv2_parts = []
+    tan_parts = []
+    pi_parts = []
+    is_box_prim = []
+    cur_pv_off = 0
+    cur_pi_off = 0
+    split_prim_count = 0
+    split_extra_verts = 0
+
+    for pid, (vo, vc, io, ic) in enumerate(orig_pd):
+        if vc == 0:
+            prim_descs_list.append((cur_pv_off, 0, cur_pi_off, 0))
+            is_box_prim.append(False)
+            continue
+        p = pv_src[vo : vo + vc]
+        ix = pi_src[io : io + ic]
+        if pid in lm_cand_pids and vc == 24 and ic == 36:
+            uv2 = p[:, 6:8].astype(np.float32).copy()
+            pv_out, ix_out = p, ix
+            is_box_prim.append(True)
+        elif pid in lm_cand_pids and vc == 4 and ic == 6:
+            vp = p[:, 0:3]
+            spans = vp.max(axis=0) - vp.min(axis=0)
+            ax_ord = np.argsort(-spans)
+            u_ax, v_ax = int(ax_ord[0]), int(ax_ord[1])
+            umin, umax = float(vp[:, u_ax].min()), float(vp[:, u_ax].max())
+            vmin, vmax = float(vp[:, v_ax].min()), float(vp[:, v_ax].max())
+            uv2 = np.empty((4, 2), dtype=np.float32)
+            uv2[:, 0] = 0.02 + 0.96 * (vp[:, u_ax] - umin) / max(umax - umin, 1e-4)
+            uv2[:, 1] = 0.02 + 0.96 * (vp[:, v_ax] - vmin) / max(vmax - vmin, 1e-4)
+            pv_out, ix_out = p, ix
+            is_box_prim.append(False)
+        elif pid in lm_cand_pids and ic >= 3 and (ic % 3) == 0:
+            sp, sn, su, suv2, six = _unwrap_prim_6axis(p[:, 0:3], p[:, 3:6], p[:, 6:8], ix)
+            if sp.shape[0] > vc:
+                split_prim_count += 1
+                split_extra_verts += int(sp.shape[0] - vc)
+            pv_out = np.concatenate([sp, sn, su], axis=1).astype(np.float32)
+            uv2 = suv2
+            ix_out = six
+            is_box_prim.append(False)
+        else:
+            uv2 = np.zeros((vc, 2), dtype=np.float32)
+            pv_out, ix_out = p, ix
+            is_box_prim.append(False)
+
+        nvc = int(pv_out.shape[0])
+        nic = int(ix_out.shape[0])
+        tan = compute_prim_tangents(pv_out[:, 0:3], pv_out[:, 3:6], pv_out[:, 6:8], ix_out)
+        prim_descs_list.append((cur_pv_off, nvc, cur_pi_off, nic))
+        pv_parts.append(pv_out)
+        uv2_parts.append(uv2)
+        tan_parts.append(tan)
+        pi_parts.append(ix_out.astype(np.uint32))
+        cur_pv_off += nvc
+        cur_pi_off += nic
+
+    log(f"Prepared parametric UV2 primitives: {len(lm_cand_pids)} LM prims, split={split_prim_count} (+{split_extra_verts:,} unique prim verts)")
+
+    # 2. Build 2-level unique instance sub-ranges (zero duplication for shared lv2Chunks)
+    def inst_to_disk160(raw208_rows: np.ndarray, local_v_offs: np.ndarray, local_i_offs: np.ndarray) -> np.ndarray:
+        disk = np.empty((raw208_rows.shape[0], 160), dtype=np.uint8)
+        disk[:, 0:64] = raw208_rows[:, 0:64]
+        disk[:, 64:160] = raw208_rows[:, 112:208]
+        disk_u32 = disk.view(np.uint32).reshape(-1, 40)
+        disk_u32[:, 35] = local_v_offs.astype(np.uint32)
+        disk_u32[:, 36] = local_i_offs.astype(np.uint32)
+        return disk
+
+    raw_inst_all = expander.inst_f32.view(np.uint8).reshape(-1, 208)
+    disk_chunks = []
+    unique_inst_cursor = 0
+    chunk_subrange_cache = {}  # (chunk_idx, mode) -> list of subrange dicts
+
     # Count chunk references to avoid unnecessary sub-splitting on shared multi-ref chunks
     chunk_ref_counts = defaultdict(int)
     for _ni, _n in static_nodes:
@@ -1079,9 +1600,20 @@ def export_parametric_campus(
             chunk_ref_counts[int(_n["chunkIndex"])] += 1
 
     # Helper with explicit nonlocal cursor management
-    def get_chunk_subranges(chunk_idx: int, mode: str, mat: dict, scale_est: float = 1.0, ref_wmat: np.ndarray = None):
+    def get_chunk_subranges(chunk_idx: int, mode: str, mat: dict, scale_est: float = 1.0, ref_wmat: np.ndarray = None, top_name: str = ""):
         nonlocal unique_inst_cursor
-        key = (chunk_idx, mode)
+        mname = mat["name"]
+        mflags = int(mat["flags"])
+        is_sign_mat = mname.startswith("标牌")
+        is_foliage_mat = ((mflags & MAT_FOLIAGE) != 0) or (mname in ("canopy", "hedge", "leaf"))
+        is_light_mat = ((mflags & MAT_LIGHT) != 0) or (mname in ("light", "light_corr", "light_outdoor", "教室 · 灯片与投影"))
+        is_non_shad_mat = ((mflags & NON_SHADOW_MAT_FLAGS) != 0)
+        is_sanded_orb = (mname == "sanded" and chunk_ref_counts[chunk_idx] == 1)
+        key = (
+            (chunk_idx, mode, top_name)
+            if is_sign_mat
+            else (chunk_idx, mode, is_foliage_mat, is_light_mat, is_non_shad_mat, is_sanded_orb)
+        )
         if key in chunk_subrange_cache:
             return chunk_subrange_cache[key]
         ch = expander.chunks[chunk_idx]
@@ -1100,28 +1632,38 @@ def export_parametric_campus(
             nonlocal unique_inst_cursor
             if sel.size == 0:
                 return None
-            sub_v = 0
-            sub_i = 0
+            exp_sub_v = 0
+            exp_sub_i = 0
+            orig_sub_v = 0
+            orig_sub_i = 0
             loc_v = np.empty((sel.size,), dtype=np.uint32)
             loc_i = np.empty((sel.size,), dtype=np.uint32)
-            vc_arr = np.empty((sel.size,), dtype=np.uint32)
-            ic_arr = np.empty((sel.size,), dtype=np.uint32)
+            o_loc_v = np.empty((sel.size,), dtype=np.uint32)
+            o_vc_arr = np.empty((sel.size,), dtype=np.uint32)
+            o_loc_i = np.empty((sel.size,), dtype=np.uint32)
+            o_ic_arr = np.empty((sel.size,), dtype=np.uint32)
+            sel_pids = np.empty((sel.size,), dtype=np.uint32)
             p_parts = []
             i_parts = []
             for si_idx, li in enumerate(sel):
-                pd = manifest["primDescs"][int(prim_ids[li])]
-                vc = int(pd["vertexCount"])
-                ic = int(pd["indexCount"])
+                pid = int(prim_ids[li])
+                sel_pids[si_idx] = pid
+                _ovo, ovc, _oio, oic = orig_pd[pid]
+                _evo, evc, _eio, eic = prim_descs_list[pid]
                 vo = int(v_orig[li])
                 io = int(i_orig[li])
-                loc_v[si_idx] = sub_v
-                loc_i[si_idx] = sub_i
-                vc_arr[si_idx] = vc
-                ic_arr[si_idx] = ic
-                p_parts.append(pos_all[vo : vo + vc])
-                i_parts.append(idx_all[io : io + ic] - np.uint32(vo) + np.uint32(sub_v))
-                sub_v += vc
-                sub_i += ic
+                loc_v[si_idx] = exp_sub_v
+                loc_i[si_idx] = exp_sub_i
+                o_loc_v[si_idx] = orig_sub_v
+                o_vc_arr[si_idx] = ovc
+                o_loc_i[si_idx] = orig_sub_i
+                o_ic_arr[si_idx] = oic
+                p_parts.append(pos_all[vo : vo + ovc])
+                i_parts.append(idx_all[io : io + oic] - np.uint32(vo) + np.uint32(orig_sub_v))
+                exp_sub_v += evc
+                exp_sub_i += eic
+                orig_sub_v += ovc
+                orig_sub_i += oic
             g_ids = start + sel
             inst_start = unique_inst_cursor
             disk_chunks.append(inst_to_disk160(raw_inst_all[g_ids], loc_v, loc_i))
@@ -1129,32 +1671,21 @@ def export_parametric_campus(
             return {
                 "inst_start": inst_start,
                 "inst_count": int(sel.size),
-                "v_count": sub_v,
-                "i_count": sub_i,
+                "v_count": exp_sub_v,
+                "i_count": exp_sub_i,
                 "pos": np.concatenate(p_parts, axis=0),
                 "idx": np.concatenate(i_parts, axis=0),
                 "sub_role": sub_role,
-                "inst_v_ranges": (loc_v, vc_arr, loc_i, ic_arr),
+                "g_ids": g_ids.copy(),
+                "pids": sel_pids,
+                "inst_v_ranges": (o_loc_v, o_vc_arr, o_loc_i, o_ic_arr),
             }
 
-        if mode in ("ground", "koi"):
-            vc_arr = np.array([int(manifest["primDescs"][int(prim_ids[li])]["vertexCount"]) for li in range(cnt)], dtype=np.uint32)
-            ic_arr = np.array([int(manifest["primDescs"][int(prim_ids[li])]["indexCount"]) for li in range(cnt)], dtype=np.uint32)
-            inst_start = unique_inst_cursor
-            disk_chunks.append(inst_to_disk160(raw_inst_all[start : start + cnt], v_orig.copy(), i_orig.copy()))
-            unique_inst_cursor += cnt
-            rec = {
-                "inst_start": inst_start,
-                "inst_count": cnt,
-                "v_count": int(ch["totalVertices"]),
-                "i_count": int(ch["totalIndices"]),
-                "pos": pos_all,
-                "idx": idx_all,
-                "sub_role": mode,
-                "inst_v_ranges": (v_orig.copy(), vc_arr, i_orig.copy(), ic_arr),
-            }
-            chunk_subrange_cache[key] = [rec]
-            return [rec]
+        if mode == "koi" or (mode == "ground" and not is_foliage_mat and not is_light_mat):
+            sel_all = np.arange(cnt, dtype=np.int64)
+            rec = pack_subset(sel_all, mode)
+            chunk_subrange_cache[key] = [rec] if rec is not None else []
+            return chunk_subrange_cache[key]
 
         scale_safe = max(scale_est, 1e-4)
         area_scale = scale_safe * scale_safe
@@ -1165,7 +1696,7 @@ def export_parametric_campus(
             and ref_wmat is not None
             and chunk_ref_counts[chunk_idx] == 1
         )
-        protect_occ_or_win = (mat["name"] in OCCLUDER_MATS) or ((mat["flags"] & MAT_EXT_WINDOW) != 0)
+        protect_occ_or_win = (mname in OCCLUDER_MATS) or ((mflags & MAT_EXT_WINDOW) != 0)
 
         groups = defaultdict(list)
         for li in range(cnt):
@@ -1187,10 +1718,40 @@ def export_parametric_campus(
                 areas = 0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1) * area_scale
                 max_a = float(areas.max())
 
-            if mode == "indoor":
+            gy_override = None
+            if is_sanded_orb:
+                groups[("hero_detail", li, 0, 0)].append(li)
+                continue
+            elif is_sign_mat and mode != "outer" and top_name not in ("天际线", "校界"):
+                wvp = (vp @ ref_wmat[:3, :3].T + ref_wmat[:3, 3]) if ref_wmat is not None else vp
+                wctr = 0.5 * (wvp.min(axis=0) + wvp.max(axis=0))
+                wspan = float((wvp.max(axis=0) - wvp.min(axis=0)).max())
+                is_wing_motto = (
+                    top_name in ("致知楼 · 教室与架空层", "修业楼 · 教室与架空层")
+                    and abs(float(wctr[0])) < 30.5
+                    and float(wctr[2]) < 16.0
+                    and wspan >= 1.2
+                )
+                if (top_name in EXT_SIGN_GROUPS) or is_wing_motto:
+                    sub_role = "ext_sign"
+                    g_xz = 24.0 / scale_safe
+                    g_y = 10000.0 / scale_safe
+                else:
+                    sub_role = "in_sign"
+                    g_xz = 8.0 / scale_safe
+                    g_y = 3.8 / scale_safe
+            elif mode == "ground":
+                sub_role = "ground"
+                g_xz = 8.0 / scale_safe
+                g_y = 3.5 / scale_safe
+            elif mode == "outer":
+                sub_role = "outer"
+                g_xz = 128.0 / scale_safe
+                g_y = 10000.0 / scale_safe
+            elif mode == "indoor":
                 sub_role = "indoor"
-                g_xz = 22.0 / scale_safe
-                g_y = 3.8 / scale_safe
+                g_xz = 7.5 / scale_safe
+                g_y = 3.5 / scale_safe
             elif mode == "split":
                 if max_a >= 0.05:
                     sub_role = "shell"
@@ -1198,12 +1759,16 @@ def export_parametric_campus(
                     g_y = 10000.0 / scale_safe
                 else:
                     sub_role = "indoor"
-                    g_xz = 22.0 / scale_safe
-                    g_y = 3.8 / scale_safe
-            elif mode == "outer":
-                sub_role = "outer"
-                g_xz = 128.0 / scale_safe
-                g_y = 10000.0 / scale_safe
+                    g_xz = 7.5 / scale_safe
+                    g_y = 3.5 / scale_safe
+            elif is_light_mat or is_non_shad_mat:
+                sub_role = "non_shad"
+                g_xz = 8.0 / scale_safe
+                g_y = 3.5 / scale_safe
+            elif is_foliage_mat:
+                sub_role = "detail"
+                g_xz = 7.5 / scale_safe
+                g_y = 3.5 / scale_safe
             else:
                 if is_single_wide_shell:
                     wctr = ctr @ ref_wmat[:3, :3].T + ref_wmat[:3, 3]
@@ -1213,8 +1778,8 @@ def export_parametric_campus(
                         g_y = 10000.0 / scale_safe
                     elif max_a < SHELL_DETAIL_MAX_AREA:
                         sub_role = "detail"
-                        g_xz = 56.0 / scale_safe
-                        g_y = 10000.0 / scale_safe
+                        g_xz = 6.5 / scale_safe
+                        g_y = 3.5 / scale_safe
                     else:
                         sub_role = "shell"
                         g_xz = 44.0 / scale_safe
@@ -1222,15 +1787,21 @@ def export_parametric_campus(
                 else:
                     if max_a < SHELL_DETAIL_MAX_AREA:
                         sub_role = "detail"
-                        g_xz = 56.0 / scale_safe
-                        g_y = 10000.0 / scale_safe
+                        if top_name in ("聚清园 · 荷塘与状元桥", "进德楼 · 门廊及云纹水景") and chunk_ref_counts[chunk_idx] == 1:
+                            g_xz = 5.5 / scale_safe
+                            g_y = 3.5 / scale_safe
+                            cy_w = float(ctr[1]) * scale_safe
+                            gy_override = -1 if cy_w < 0.04 else (0 if cy_w < 1.28 else int(math.floor(cy_w / 2.5)) + 1)
+                        else:
+                            g_xz = 6.5 / scale_safe
+                            g_y = 3.5 / scale_safe
                     else:
                         sub_role = "shell"
                         g_xz = 44.0 / scale_safe
                         g_y = 10000.0 / scale_safe
 
             gx = int(math.floor(float(ctr[0]) / g_xz))
-            gy = int(math.floor(float(ctr[1]) / g_y))
+            gy = gy_override if gy_override is not None else int(math.floor(float(ctr[1]) / g_y))
             gz = int(math.floor(float(ctr[2]) / g_xz))
             groups[(sub_role, gx, gy, gz)].append(li)
 
@@ -1243,15 +1814,233 @@ def export_parametric_campus(
         chunk_subrange_cache[key] = recs
         return recs
 
-    # 3. Bucket all static placements into 8 native culling/shadow/GI buckets:
-    # 0="场地", 1="Shell_ix_iz", 2="Indoor_ix_iy_iz", 3="ShellDetail_ix_iz",
-    # 4="Outer_ix_iz", 5="Koi_ix_iz", 6="Hall_ix_iy_iz", 7="ShellNoShad_ix_iz"
+    # 3. Bucket all static placements into 9 native culling/shadow/GI buckets:
+    # 0="场地" (LM), 1="Shell_*" (LM tiered), 2="Indoor_*" (10m room-scale Probe),
+    # 3="ShellDetail_*" (20m Probe + shadow), 4="Outer_*" (no GI), 5="Koi_*" (Probe),
+    # 6="Hall_*" (10m room-scale Probe), 7="ShellNoShad_*" (lights/glass/signage),
+    # 8="OpaqueGlass_*" (cast shadow, no LM)
     cell_buckets = defaultdict(lambda: defaultdict(list))
     cell_meta_map = {}  # cell_name -> bucket_type
+    cell_density_map = {}  # cell_name -> target px/m
+    cell_dom_map = {}  # cell_name -> (bt, role_tag, btag, iy, room_zone, night_off_id, max_xz, max_y)
+    night_off_boxes_param = _build_night_off_boxes()
+
+    def night_off_box_id(px: float, py: float, pz: float) -> int:
+        for idx_nb, (bx0, by0, bz0, bx1, by1, bz1) in enumerate(night_off_boxes_param):
+            if bx0 <= px <= bx1 and by0 <= py <= by1 and bz0 <= pz <= bz1:
+                return idx_nb
+        return -1
+
+    def classify_bldg_tag(top_nm: str, wx: float, wz: float) -> str:
+        if "进德广场" in top_nm or "校门" in top_nm:
+            return "GAT"
+        if "进德" in top_nm:
+            return "JD"
+        if "东阶梯" in top_nm:
+            return "GWEL"
+        if "西阶梯" in top_nm:
+            return "GWWL"
+        if "格物" in top_nm:
+            return "GW"
+        if "致知" in top_nm or "东南" in top_nm or "东北" in top_nm or "东503" in top_nm:
+            return "EW"
+        if "修业" in top_nm or "西南" in top_nm or "西北" in top_nm:
+            return "WW"
+        if "图书馆" in top_nm:
+            return "LIB"
+        if "体育馆" in top_nm or "礼堂" in top_nm:
+            return "GYM"
+        if "食堂" in top_nm:
+            return "CAN"
+        if "德政" in top_nm:
+            return "DZ"
+        if "奥翔" in top_nm or "HFI" in top_nm:
+            return "AX"
+        if "自华园" in top_nm or "宿舍" in top_nm:
+            return "ZHY"
+        if "聚菁" in top_nm:
+            return "JJY"
+        if "游泳馆" in top_nm:
+            return "SWM"
+        if "田径" in top_nm or "气排球" in top_nm:
+            return "TRK"
+        if "聚清园" in top_nm:
+            return "JQY"
+        if "校友园" in top_nm:
+            return "ALM"
+        if "东校道" in top_nm:
+            return "ERD"
+        if "西校道" in top_nm:
+            return "WRD"
+        # Sub-partition broad "场地" so distant quadrants never share a building tag
+        if abs(wx) <= 32.0 and -32.0 <= wz <= 36.0:
+            return "JQY"
+        qx = 0 if wx < -48.0 else (1 if wx <= 48.0 else 2)
+        qz = 0 if wz < -42.0 else (1 if wz <= 42.0 else 2)
+        return f"SIT{qx}{qz}"
+
+    def classify_room_zone(btag: str, is_room_role: bool, wx: float, wy: float, wz: float) -> int:
+        if not is_room_role:
+            return 0
+        if btag in ("EW", "WW") and wy >= 3.75:
+            bay = _find_wing_teaching_bay(wx, wz)
+            if bay >= 0:
+                return 100 + bay
+            if wz >= 34.0:
+                return 110
+            if wz <= -21.0:
+                return 120
+            return 0
+        if btag == "JD" and wy >= 3.75:
+            if wz <= 39.35:
+                return 200
+            if wx < -12.0:
+                return 201
+            if wx < 0.0:
+                return 202
+            if wx < 12.0:
+                return 203
+            return 204
+        if btag == "GW" and wy >= 3.75:
+            if wz >= -44.8:
+                return 300
+            if wx < -19.0:
+                return 301
+            if wx < -10.5:
+                return 302
+            if wx <= 10.5:
+                return 303
+            if wx <= 19.0:
+                return 304
+            return 305
+        return 0
+
+    def register_coalesce_cell(
+        cname: str,
+        bt: int,
+        role_tag: str,
+        btag: str,
+        iy: int,
+        rzone: int,
+        noff: int,
+        max_xz: float,
+        max_y: float,
+    ) -> str:
+        cell_dom_map[cname] = (bt, role_tag, btag, iy, rzone, noff, max_xz, max_y)
+        return cname
     occluder_chunks = []
     excl_occ_flags = MAT_TRANSPARENT | MAT_ALPHA_TEST | MAT_WATER | MAT_MIRROR | MAT_FOLIAGE | MAT_UNLIT | MAT_LIGHT
+    light_corr_idx = next((i for i, m in enumerate(materials) if m["name"] == "light_corr"), -1)
+    light_outdoor_idx = next((i for i, m in enumerate(materials) if m["name"] == "light_outdoor"), -1)
+    EXT_SIGN_GROUPS = {
+        "进德楼",
+        "进德楼 · 门廊及云纹水景",
+        "进德楼 · 前坪信息屏",
+        "格物楼 · 南外廊",
+        "格物楼 · 门头与雨棚",
+        "德政楼 · 办公翼",
+        "德政楼 · 北门厅",
+        "德政楼 · 弧形正门",
+        "图书馆 · 南门与幕墙",
+        "图书馆 · 西校道大台阶",
+        "图书馆 · 题名石与知无涯",
+        "校门与进德广场",
+        "进德广场 · 题名墙",
+        "聚清园 · 荷塘与状元桥",
+        "东校道 · 林下展廊",
+        "校友园 · 明日之星",
+        "校友园 · 校友塑像",
+        "田径场看台",
+        "田径运动场",
+        "奥翔楼 · HFI 西门",
+        "聚菁园 · 聚菁咖啡屋",
+    }
+    ext_sign_count = 0
+    in_sign_count = 0
+    hero_seq = 0
+    light_cat_counts = Counter()
 
-    def add_placement(bucket_type: int, cell_name: str, mat_idx: int, world_mat: np.ndarray, rec: dict):
+    UNLIT_OR_DECAL_MATS = {
+        "WestScreen", "EastScreen", "华附 · 一体机课件", "东503 · 一体机屏幕",
+        "舞台映像", "食堂 · 屏幕", "校园视窗", "食堂 · 桌底阴影", "课室贴地阴影",
+    }
+    OUTDOOR_PROP_KEYS = (
+        "场地", "校门与进德广场", "进德广场 · 题名墙", "进德楼 · 前坪信息屏",
+        "东校道 · 林下展廊", "西校道 · 浮雕墙", "图书馆 · 西校道大台阶", "图书馆 · 题名石与知无涯",
+        "奥翔楼 · 校友园草坪", "校友园 · 明日之星", "校友园 · 校友塑像",
+        "师生食堂 · 露天就餐", "气排球场", "田径运动场", "华附游泳馆", "聚菁园 · 聚菁咖啡屋",
+    )
+    OUTDOOR_FOCUS_KEYS = (
+        "师生食堂 · 露天就餐", "奥翔楼 · 校友园草坪", "校友园 · 明日之星", "校友园 · 校友塑像",
+        "进德楼 · 前坪信息屏", "东校道 · 林下展廊", "图书馆 · 西校道大台阶", "图书馆 · 题名石与知无涯",
+        "校门与进德广场", "进德广场 · 题名墙",
+    )
+    WATER_LANDSCAPE_KEYS = ("聚清园 · 荷塘与状元桥", "进德楼 · 门廊及云纹水景")
+    CORRIDOR_STILT_KEYS = (
+        "连廊", "走廊", "外廊", "环廊", "连接厅", "楼梯", "折梯",
+        "门厅", "弧形正门", "南门与幕墙", "门头与雨棚", "HFI 西门",
+        "首层穿堂", "架空层", "教室与架空层",
+    )
+
+    def make_foliage_cell(top_nm: str, wx: float, wy: float, wz: float) -> str:
+        g_m = 8.0 if (-55.0 <= wx <= 155.0 and -65.0 <= wz <= 85.0) else 18.0
+        btag = classify_bldg_tag(top_nm, wx, wz)
+        ix = int(math.floor((wx + g_m * 0.5) / g_m))
+        iz = int(math.floor((wz + g_m * 0.5) / g_m))
+        iy = 0 if wy < 2.6 else int(math.floor(wy / 4.05)) + 1
+        cname = f"ShellDetail_Fol_{btag}_{int(g_m)}_{ix}_{iy}_{iz}"
+        return register_coalesce_cell(cname, 3, "SD_Fol", btag, iy, 0, -1, 16.0, 4.2)
+
+    def make_detail_cell(top_nm: str, is_fol: bool, wx: float, wy: float, wz: float) -> str:
+        if is_fol:
+            return make_foliage_cell(top_nm, wx, wy, wz)
+        if top_nm in WATER_LANDSCAPE_KEYS:
+            g_m = 6.0
+            ix = int(math.floor((wx + g_m * 0.5) / g_m))
+            iz = int(math.floor((wz + g_m * 0.5) / g_m))
+            if top_nm == "进德楼 · 门廊及云纹水景":
+                sub = "Pool" if wz >= 55.8 else ("PorchLo" if wy < 1.5 else "PorchHi")
+            else:
+                sub = "Uw" if wy < 0.04 else ("Rim" if wy < 1.28 else "Brg")
+            # Waterfront, bridge, and underwater details stay pinned out of cell_dom_map
+            return f"ShellDetail_{sub}_{ix}_{iz}"
+        btag = classify_bldg_tag(top_nm, wx, wz)
+        if top_nm in OUTDOOR_PROP_KEYS:
+            g_m = 8.0 if top_nm in OUTDOOR_FOCUS_KEYS else 18.0
+            ix = int(math.floor((wx + g_m * 0.5) / g_m))
+            iz = int(math.floor((wz + g_m * 0.5) / g_m))
+            iy = 0 if wy < 3.2 else int(math.floor(wy / 4.05))
+            cname = f"ShellDetail_Out_{btag}_{int(g_m)}_{ix}_{iy}_{iz}"
+            return register_coalesce_cell(cname, 3, "SD_Out", btag, iy, 0, -1, 16.0, 4.2)
+        is_corr = (
+            any(k in top_nm for k in CORRIDOR_STILT_KEYS)
+            or top_nm in ("自华园 · 北楼", "自华园 · 南楼", "德政楼 · 办公翼", "田径场看台")
+        )
+        fl_h = 3.30 if "自华园" in top_nm else (3.80 if "德政楼" in top_nm else (4.50 if "体育馆" in top_nm else 4.05))
+        iy = int(math.floor(max(wy, 0.0) / fl_h))
+        g_m = 10.0 if ("体育馆" in top_nm or "田径场" in top_nm) else 8.0
+        ix = int(math.floor((wx + g_m * 0.5) / g_m))
+        iz = int(math.floor((wz + g_m * 0.5) / g_m))
+        tag = "Corr" if is_corr else "In"
+        rzone = classify_room_zone(btag, not is_corr, wx, wy, wz)
+        noff = -1 if is_corr else night_off_box_id(wx, wy, wz)
+        cname = f"ShellDetail_{tag}_{btag}_{int(g_m)}_z{rzone}_n{noff + 1}_{ix}_{iy}_{iz}"
+        max_xz = 13.5 if is_corr else 12.0
+        return register_coalesce_cell(cname, 3, f"SD_{tag}", btag, iy, rzone, noff, max_xz, 3.8)
+
+    def pick_light_mat_idx(
+        m_idx: int, m_name: str, top_nm: str, node_nm: str, sub_r: str, wx_val: float, wy_val: float, wz_val: float
+    ) -> int:
+        if m_name != "light":
+            return m_idx
+        env_cat, _, _ = classify_luminaire(top_nm, node_nm, wx_val, wy_val, wz_val, sub_r)
+        if env_cat == "outdoor" and light_outdoor_idx >= 0:
+            return light_outdoor_idx
+        if env_cat == "corridor" and light_corr_idx >= 0:
+            return light_corr_idx
+        return m_idx
+
+    def add_placement(bucket_type: int, cell_name: str, mat_idx: int, world_mat: np.ndarray, rec: dict, density: float = 0.0):
         if rec is None or rec["v_count"] == 0 or rec["inst_count"] == 0:
             return
         wpos = rec["pos"] @ world_mat[:3, :3].T + world_mat[:3, 3]
@@ -1259,7 +2048,7 @@ def export_parametric_campus(
         p_max = wpos.max(axis=0).astype(np.float32)
         flags = 0
         if bucket_type == 0 or (
-            bucket_type in (1, 3, 7)
+            bucket_type in (1, 3, 7, 8)
             and float(p_min[0]) < 85.0 and float(p_max[0]) > -85.0
             and float(p_min[2]) < 85.0 and float(p_max[2]) > -85.0
             and float(p_min[1]) <= 0.12
@@ -1268,7 +2057,9 @@ def export_parametric_campus(
         if not is_near_identity(world_mat):
             flags |= PLACE_FLAG_HAS_WORLD_MAT
         cell_meta_map[cell_name] = bucket_type
-        cell_buckets[cell_name][mat_idx].append({
+        if bucket_type in (0, 1):
+            cell_density_map[cell_name] = max(cell_density_map.get(cell_name, 0.0), density)
+        pl_entry = {
             "world_mat": world_mat,
             "inst_start": rec["inst_start"],
             "inst_count": rec["inst_count"],
@@ -1277,12 +2068,18 @@ def export_parametric_campus(
             "flags": flags,
             "aabb_min": p_min,
             "aabb_max": p_max,
-        })
+        }
+        if bucket_type in (0, 1):
+            pl_entry["wpos"] = wpos
+            pl_entry["idx"] = rec["idx"]
+            pl_entry["pids"] = rec["pids"]
+            pl_entry["orig_v_ranges"] = rec["inst_v_ranges"]
+        cell_buckets[cell_name][mat_idx].append(pl_entry)
 
         # Extract core architectural + opaque-window occluders with per-instance non-protruding inset
         mat = materials[mat_idx]
         idx = rec["idx"]
-        if bucket_type == 1 and mat["name"] in OCCLUDER_MATS and (mat["flags"] & excl_occ_flags) == 0 and idx.shape[0] >= 3 and (idx.shape[0] % 3) == 0:
+        if bucket_type in (1, 8) and mat["name"] in OCCLUDER_MATS and (mat["flags"] & excl_occ_flags) == 0 and idx.shape[0] >= 3 and (idx.shape[0] % 3) == 0:
             det_sign = -1.0 if float(np.linalg.det(world_mat[:3, :3])) < 0.0 else 1.0
             loc_v, vc_arr, loc_i, ic_arr = rec["inst_v_ranges"]
             for li_idx in range(len(loc_v)):
@@ -1311,8 +2108,7 @@ def export_parametric_campus(
                 kp0 = p0[keep]
                 kp1 = p1[keep]
                 kp2 = p2[keep]
-                # Project all instance vertices onto each kept triangle normal to measure true solid thickness
-                projs = iw @ n_units.T  # (V, K)
+                projs = iw @ n_units.T
                 thicks = projs.max(axis=0) - projs.min(axis=0)
                 thick_ok = thicks >= 0.03
                 if not np.any(thick_ok):
@@ -1337,7 +2133,7 @@ def export_parametric_campus(
             ixe = ixs + int(bm["indexCount"])
             pos_b = bv_f32[vs:ve, 0:3].copy()
             norm_b = bv_f32[vs:ve, 3:6].copy()
-            uv_gl_b = bv_f32[vs:ve, 6:8].copy()  # unflipped OpenGL UV (shader flips V once)
+            uv_gl_b = bv_f32[vs:ve, 6:8].copy()
             col_b = bv_col[vs:ve].copy()
             idx_b = baked_indices[ixs:ixe].copy()
             if pos_b.shape[0] == 0:
@@ -1349,13 +2145,14 @@ def export_parametric_campus(
             tan_block = compute_prim_tangents(pos_b, norm_b, uv_gl_b, idx_b)
             new_pid = len(prim_descs_list)
             prim_descs_list.append((cur_pv_off, int(pos_b.shape[0]), cur_pi_off, int(idx_b.shape[0])))
-            extra_pv_list.append(pv_block)
-            extra_tan_list.append(tan_block)
-            extra_pi_list.append(idx_b.astype(np.uint32))
+            pv_parts.append(pv_block)
+            uv2_parts.append(np.zeros((pos_b.shape[0], 2), dtype=np.float32))
+            tan_parts.append(tan_block)
+            pi_parts.append(idx_b.astype(np.uint32))
+            is_box_prim.append(False)
             cur_pv_off += int(pos_b.shape[0])
             cur_pi_off += int(idx_b.shape[0])
 
-            # Single identity instance with uniform color (from vertex 0)
             col_u32 = int(np.frombuffer(col_b[0:1].tobytes(), dtype=np.uint32)[0])
             inst160 = np.zeros((1, 160), dtype=np.uint8)
             if_f32 = inst160.view(np.float32).reshape(1, 40)
@@ -1379,6 +2176,7 @@ def export_parametric_campus(
                 "pos": pos_b,
                 "idx": idx_b,
                 "sub_role": "indoor",
+                "pids": np.array([new_pid], dtype=np.uint32),
                 "inst_v_ranges": (
                     np.array([0], dtype=np.uint32),
                     np.array([pos_b.shape[0]], dtype=np.uint32),
@@ -1388,17 +2186,29 @@ def export_parametric_campus(
             }
             wpos = pos_b @ wmat[:3, :3].T + wmat[:3, 3]
             cx, cy, cz = float(wpos[:, 0].mean()), float(wpos[:, 1].mean()), float(wpos[:, 2].mean())
+            btag_b = classify_bldg_tag(top_name, cx, cz)
             ix = int(math.floor((cx + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
             iy = int(math.floor(max(cy, 0.0) / INDOOR_FLOOR_H))
             iz = int(math.floor((cz + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
-            add_placement(6, f"Hall_{ix}_{iy}_{iz}", mat_idx, wmat, rec)
+            rzone_b = classify_room_zone(btag_b, True, cx, cy, cz)
+            noff_b = night_off_box_id(cx, cy, cz)
+            cname_b = register_coalesce_cell(
+                f"Hall_{btag_b}_z{rzone_b}_n{noff_b + 1}_{ix}_{iy}_{iz}",
+                6, "Hall", btag_b, iy, rzone_b, noff_b, 12.5, 4.2
+            )
+            add_placement(6, cname_b, mat_idx, wmat, rec)
             continue
 
         chunk_idx = int(n["chunkIndex"])
         mode = classify_node_mode(top_name, n["name"], mat)
         scale_est = float(np.cbrt(max(abs(np.linalg.det(wmat[:3, :3])), 1e-12)))
         is_hall = any(k in top_name for k in HALL_INDOOR_KEYS) or top_name == "东503 · 一体机屏幕"
-        recs = get_chunk_subranges(chunk_idx, mode, mat, scale_est, wmat)
+        mflags = int(mat["flags"])
+        mname = mat["name"]
+        is_light_mat = ((mflags & MAT_LIGHT) != 0) or (mname in ("light", "教室 · 灯片与投影"))
+        is_foliage_mat = ((mflags & MAT_FOLIAGE) != 0) or (mname in ("canopy", "hedge", "leaf"))
+        is_opaque_ext_glass = (mname == "glass" and (mflags & MAT_TRANSPARENT) == 0)
+        recs = get_chunk_subranges(chunk_idx, mode, mat, scale_est, wmat, top_name)
 
         for rec in recs:
             sub_role = rec["sub_role"]
@@ -1407,19 +2217,67 @@ def export_parametric_campus(
             wx, wy, wz = float(wctr[0]), float(wctr[1]), float(wctr[2])
 
             if sub_role == "ground":
-                add_placement(0, "场地", mat_idx, wmat, rec)
+                if is_light_mat:
+                    use_mi = pick_light_mat_idx(mat_idx, mname, top_name, n["name"], sub_role, wx, wy, wz)
+                    light_cat_counts[materials[use_mi]["name"]] += 1
+                    add_placement(7, "LightNoShad_Ground", use_mi, wmat, rec)
+                elif is_foliage_mat:
+                    add_placement(3, make_foliage_cell(top_name, wx, wy, wz), mat_idx, wmat, rec)
+                else:
+                    add_placement(0, "场地", mat_idx, wmat, rec, density=0.8)
             elif sub_role == "koi":
                 ix = int(math.floor((wx + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
                 iz = int(math.floor((wz + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
                 add_placement(5, f"Koi_{ix}_{iz}", mat_idx, wmat, rec)
+            elif sub_role == "ext_sign":
+                ix = int(math.floor((wx + 12.0) / 24.0))
+                iz = int(math.floor((wz + 12.0) / 24.0))
+                add_placement(7, f"ExtSign_{ix}_{iz}", mat_idx, wmat, rec)
+                ext_sign_count += 1
+            elif sub_role == "in_sign":
+                btag_s = classify_bldg_tag(top_name, wx, wz)
+                fl_h_s = 3.30 if "自华园" in top_name else (3.80 if "德政楼" in top_name else (4.50 if "体育馆" in top_name else INDOOR_FLOOR_H))
+                ix = int(math.floor((wx + 4.0) / 8.0))
+                iy = int(math.floor(max(wy, 0.0) / fl_h_s))
+                iz = int(math.floor((wz + 4.0) / 8.0))
+                rzone_s = classify_room_zone(btag_s, True, wx, wy, wz)
+                noff_s = night_off_box_id(wx, wy, wz)
+                cname_s = register_coalesce_cell(
+                    f"InSign_{btag_s}_z{rzone_s}_n{noff_s + 1}_{ix}_{iy}_{iz}",
+                    7, "InSign", btag_s, iy, rzone_s, noff_s, 14.0, 3.8
+                )
+                add_placement(7, cname_s, mat_idx, wmat, rec)
+                in_sign_count += 1
+            elif is_light_mat and sub_role != "outer" and (-145.0 <= wx <= 195.0) and (-155.0 <= wz <= 140.0) and top_name not in ("天际线", "校界"):
+                use_mi = pick_light_mat_idx(mat_idx, mname, top_name, n["name"], sub_role, wx, wy, wz)
+                light_cat_counts[materials[use_mi]["name"]] += 1
+                ix = int(math.floor((wx + 12.0) / 24.0))
+                iz = int(math.floor((wz + 12.0) / 24.0))
+                add_placement(7, f"LightNoShad_{ix}_{iz}", use_mi, wmat, rec)
             elif sub_role == "indoor":
-                ix = int(math.floor((wx + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
-                iy = int(math.floor(max(wy, 0.0) / INDOOR_FLOOR_H))
-                iz = int(math.floor((wz + INDOOR_CELL_M * 0.5) / INDOOR_CELL_M))
+                btag_i = classify_bldg_tag(top_name, wx, wz)
+                fl_h = 3.30 if "自华园" in top_name else (3.80 if "德政楼" in top_name else (4.50 if "体育馆" in top_name else 4.05))
+                cell_m = 8.0
+                ix = int(math.floor((wx + cell_m * 0.5) / cell_m))
+                iy = int(math.floor(max(wy, 0.0) / fl_h))
+                iz = int(math.floor((wz + cell_m * 0.5) / cell_m))
+                rzone_i = classify_room_zone(btag_i, True, wx, wy, wz)
+                noff_i = night_off_box_id(wx, wy, wz)
                 if is_hall:
-                    add_placement(6, f"Hall_{ix}_{iy}_{iz}", mat_idx, wmat, rec)
+                    cname_h = register_coalesce_cell(
+                        f"Hall_{btag_i}_z{rzone_i}_n{noff_i + 1}_{ix}_{iy}_{iz}",
+                        6, "Hall", btag_i, iy, rzone_i, noff_i, 12.5, 4.2
+                    )
+                    add_placement(6, cname_h, mat_idx, wmat, rec)
                 else:
-                    add_placement(2, f"Indoor_{ix}_{iy}_{iz}", mat_idx, wmat, rec)
+                    cname_in = register_coalesce_cell(
+                        f"Indoor_{btag_i}_z{rzone_i}_n{noff_i + 1}_{ix}_{iy}_{iz}",
+                        2, "Indoor", btag_i, iy, rzone_i, noff_i, 12.0, 3.8
+                    )
+                    add_placement(2, cname_in, mat_idx, wmat, rec)
+            elif sub_role == "hero_detail":
+                add_placement(3, f"ShellDetail_Hero_{hero_seq}", mat_idx, wmat, rec)
+                hero_seq += 1
             else:
                 in_core = (
                     sub_role != "outer"
@@ -1431,57 +2289,559 @@ def export_parametric_campus(
                     ix = int(math.floor((wx + OUTER_CELL_M * 0.5) / OUTER_CELL_M))
                     iz = int(math.floor((wz + OUTER_CELL_M * 0.5) / OUTER_CELL_M))
                     add_placement(4, f"Outer_{ix}_{iz}", mat_idx, wmat, rec)
-                elif (mat["flags"] & NON_SHADOW_MAT_FLAGS) != 0:
-                    ix = int(math.floor((wx + DETAIL_CELL_M * 0.5) / DETAIL_CELL_M))
-                    iz = int(math.floor((wz + DETAIL_CELL_M * 0.5) / DETAIL_CELL_M))
-                    add_placement(7, f"ShellNoShad_{ix}_{iz}", mat_idx, wmat, rec)
-                elif sub_role == "detail":
-                    ix = int(math.floor((wx + DETAIL_CELL_M * 0.5) / DETAIL_CELL_M))
-                    iz = int(math.floor((wz + DETAIL_CELL_M * 0.5) / DETAIL_CELL_M))
-                    add_placement(3, f"ShellDetail_{ix}_{iz}", mat_idx, wmat, rec)
-                else:
+                elif is_opaque_ext_glass:
                     ix = int(math.floor((wx + SHELL_CELL_M * 0.5) / SHELL_CELL_M))
                     iz = int(math.floor((wz + SHELL_CELL_M * 0.5) / SHELL_CELL_M))
-                    add_placement(1, f"Shell_{ix}_{iz}", mat_idx, wmat, rec)
+                    add_placement(8, f"OpaqueGlass_{ix}_{iz}", mat_idx, wmat, rec)
+                elif is_foliage_mat or sub_role == "detail":
+                    add_placement(3, make_detail_cell(top_name, is_foliage_mat, wx, wy, wz), mat_idx, wmat, rec)
+                elif (mflags & NON_SHADOW_MAT_FLAGS) != 0:
+                    if mname in UNLIT_OR_DECAL_MATS:
+                        ix = int(math.floor((wx + 12.0) / 24.0))
+                        iz = int(math.floor((wz + 12.0) / 24.0))
+                        add_placement(7, f"NoShadUnlit_{ix}_{iz}", mat_idx, wmat, rec)
+                    else:
+                        is_ns_out = top_name in OUTDOOR_PROP_KEYS or top_name in WATER_LANDSCAPE_KEYS
+                        ns_dom = "Out" if is_ns_out else "In"
+                        btag_ns = classify_bldg_tag(top_name, wx, wz)
+                        fl_h = 3.30 if "自华园" in top_name else (3.80 if "德政楼" in top_name else (4.50 if "体育馆" in top_name else 4.05))
+                        ix = int(math.floor((wx + 5.0) / 10.0))
+                        iy = int(math.floor(max(wy, 0.0) / fl_h))
+                        iz = int(math.floor((wz + 5.0) / 10.0))
+                        rzone_ns = 0 if is_ns_out else classify_room_zone(btag_ns, True, wx, wy, wz)
+                        noff_ns = -1 if is_ns_out else night_off_box_id(wx, wy, wz)
+                        cname_ns = register_coalesce_cell(
+                            f"ShellNoShad_{ns_dom}_{btag_ns}_z{rzone_ns}_n{noff_ns + 1}_{ix}_{iy}_{iz}",
+                            7, f"SNS_{ns_dom}", btag_ns, iy, rzone_ns, noff_ns,
+                            16.0 if is_ns_out else 13.5,
+                            4.2 if is_ns_out else 3.8
+                        )
+                        add_placement(7, cname_ns, mat_idx, wmat, rec)
+                else:
+                    prefix, grid_m, density = classify_shell_tier(top_name, wx, wz)
+                    ix = int(math.floor((wx + grid_m * 0.5) / grid_m))
+                    iz = int(math.floor((wz + grid_m * 0.5) / grid_m))
+                    add_placement(1, f"{prefix}_{ix}_{iz}", mat_idx, wmat, rec, density=density)
 
-    # 4. Sort cells & build packed placements/surfaces tables
+    log(f"Semantic light placements: {dict(sorted(light_cat_counts.items()))}")
+    log(f"Signage placements split: ExtSign={ext_sign_count}, InSign={in_sign_count}")
+
+    # 3b. Probe-safe & night-off-safe conditional micro-cell coalescing for dynamic-GI cells (bt in 2, 3, 6, 7)
+    pre_coal_cells = len(cell_buckets)
+    pre_coal_surfs = sum(len(md) for md in cell_buckets.values())
+    dom_groups: dict[tuple, list[str]] = defaultdict(list)
+    for cname_c in sorted(cell_buckets.keys()):
+        if cname_c in cell_dom_map:
+            bt_c, rtag_c, btag_c, iy_c, rzone_c, noff_c, mxz_c, my_c = cell_dom_map[cname_c]
+            dom_groups[(bt_c, rtag_c, btag_c, iy_c, rzone_c, noff_c, mxz_c, my_c)].append(cname_c)
+
+    merged_cells_cnt = 0
+    merged_surfs_cnt = 0
+    for dom_k, cnames_grp in sorted(dom_groups.items()):
+        if len(cnames_grp) <= 1:
+            continue
+        _bt_d, _rtag_d, _btag_d, _iy_d, rzone_d, _noff_d, max_xz_lim, max_y_lim = dom_k
+        # Build mutable cluster state per initial cell
+        clusters = {}
+        for cn in cnames_grp:
+            bmin = np.array([1e30, 1e30, 1e30], dtype=np.float64)
+            bmax = np.array([-1e30, -1e30, -1e30], dtype=np.float64)
+            mat_tris: dict[int, int] = {}
+            tot_tris = 0
+            for mi_k, plist_k in cell_buckets[cn].items():
+                t_m = 0
+                for pl_k in plist_k:
+                    bmin = np.minimum(bmin, pl_k["aabb_min"])
+                    bmax = np.maximum(bmax, pl_k["aabb_max"])
+                    t_m += int(pl_k["i_count"]) // 3
+                mat_tris[mi_k] = t_m
+                tot_tris += t_m
+            clusters[cn] = {
+                "bmin": bmin,
+                "bmax": bmax,
+                "mat_tris": mat_tris,
+                "tot_tris": tot_tris,
+            }
+
+        # Pass 1: Merge cells sharing >=1 material (strictly reduces Surfaces/DrawCalls) when micro-surfaces or enclosed single-room bay exist
+        # Pass 2: Merge ultra-tiny orphan cells (<= 100 total tris) into nearest same-domain neighbor within <= 8.5 m XZ span
+        for pass_idx in (1, 2):
+            xz_cap = max_xz_lim if pass_idx == 1 else min(max_xz_lim, 8.5)
+            while len(clusters) > 1:
+                best_pair = None
+                best_score = 1e30
+                active_names = sorted(clusters.keys())
+                for ia in range(len(active_names)):
+                    ca = active_names[ia]
+                    info_a = clusters[ca]
+                    ma = info_a["mat_tris"]
+                    ta = info_a["tot_tris"]
+                    bmin_a, bmax_a = info_a["bmin"], info_a["bmax"]
+                    ctra = 0.5 * (bmin_a + bmax_a)
+                    for ib in range(ia + 1, len(active_names)):
+                        cb = active_names[ib]
+                        info_b = clusters[cb]
+                        tb = info_b["tot_tris"]
+                        if pass_idx == 2 and min(ta, tb) > 100:
+                            continue
+                        umin = np.minimum(bmin_a, info_b["bmin"])
+                        umax = np.maximum(bmax_a, info_b["bmax"])
+                        udim = umax - umin
+                        if max(float(udim[0]), float(udim[2])) > xz_cap or float(udim[1]) > max_y_lim:
+                            continue
+                        mb = info_b["mat_tris"]
+                        shared = set(ma.keys()) & set(mb.keys())
+                        if pass_idx == 1:
+                            if not shared:
+                                continue
+                            has_micro = (
+                                rzone_d >= 100
+                                or min(ta, tb) <= 600
+                                or any(min(ma[m], mb[m]) <= 150 for m in shared)
+                            )
+                            if not has_micro:
+                                continue
+                        ctrb = 0.5 * (info_b["bmin"] + info_b["bmax"])
+                        dist = float(np.linalg.norm(ctra - ctrb))
+                        tiny_shared = sum(1 for m in shared if min(ma[m], mb[m]) <= 120)
+                        score = dist - 1.5 * float(len(shared)) - 1.0 * float(tiny_shared)
+                        if score < best_score:
+                            best_score = score
+                            best_pair = (ca, cb)
+                if best_pair is None:
+                    break
+                dst_c, src_c = best_pair
+                d_info = clusters[dst_c]
+                s_info = clusters.pop(src_c)
+                d_info["bmin"] = np.minimum(d_info["bmin"], s_info["bmin"])
+                d_info["bmax"] = np.maximum(d_info["bmax"], s_info["bmax"])
+                d_info["tot_tris"] += s_info["tot_tris"]
+                for mi_s, plist_s in cell_buckets[src_c].items():
+                    if mi_s in cell_buckets[dst_c]:
+                        merged_surfs_cnt += 1
+                    cell_buckets[dst_c][mi_s].extend(plist_s)
+                    d_info["mat_tris"][mi_s] = d_info["mat_tris"].get(mi_s, 0) + s_info["mat_tris"][mi_s]
+                del cell_buckets[src_c]
+                cell_meta_map.pop(src_c, None)
+                merged_cells_cnt += 1
+
+    post_coal_cells = len(cell_buckets)
+    post_coal_surfs = sum(len(md) for md in cell_buckets.values())
+    log(
+        f"Probe-safe micro-cell coalescing: cells {pre_coal_cells} -> {post_coal_cells} (-{merged_cells_cnt}), "
+        f"surfaces {pre_coal_surfs} -> {post_coal_surfs} (-{merged_surfs_cnt})"
+    )
+
+    # 3c. Prepare primitive base CW buffers, canonical 6-face ortho-box detection, & shared-vertex QEM primitive LODs
+    pv_all = np.concatenate(pv_parts, axis=0)
+    uv2_all = np.concatenate(uv2_parts, axis=0)
+    tan_all = np.concatenate(tan_parts, axis=0)
+    pi_all = np.concatenate(pi_parts, axis=0)
+    pi_cw_base = np.ascontiguousarray(pi_all, dtype=np.uint32)
+    if pi_cw_base.size >= 3 and (pi_cw_base.size % 3) == 0:
+        pi_cw_base = np.ascontiguousarray(pi_cw_base.reshape(-1, 3)[:, [0, 2, 1]].reshape(-1), dtype=np.uint32)
+
+    num_prims_final = len(prim_descs_list)
+    prim_local_dims = np.zeros((num_prims_final, 3), dtype=np.float32)
+    is_ortho_box_prim = np.zeros((num_prims_final,), dtype=bool)
+    ortho_exp_normals = np.array(
+        [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]],
+        dtype=np.float32,
+    )
+    for pid_chk, (vo_c, vc_c, io_c, ic_c) in enumerate(prim_descs_list):
+        if vc_c <= 0:
+            continue
+        pts_c = pv_all[vo_c : vo_c + vc_c, 0:3]
+        prim_local_dims[pid_chk] = pts_c.max(axis=0) - pts_c.min(axis=0)
+        if vc_c == 24 and ic_c == 36:
+            nrm_c = pv_all[vo_c : vo_c + 24, 3:6]
+            idx_c = pi_cw_base[io_c : io_c + 36].reshape(6, 6)
+            ok_ortho = True
+            for fi_c in range(6):
+                f_ix = idx_c[fi_c]
+                if int(f_ix.min()) < fi_c * 4 or int(f_ix.max()) >= fi_c * 4 + 4:
+                    ok_ortho = False
+                    break
+                dots = nrm_c[fi_c * 4 : fi_c * 4 + 4] @ ortho_exp_normals[fi_c]
+                if float(dots.min()) < 0.99:
+                    ok_ortho = False
+                    break
+            is_ortho_box_prim[pid_chk] = ok_ortho
+
+    disk_all_base = np.concatenate(disk_chunks, axis=0) if disk_chunks else np.zeros((0, 160), dtype=np.uint8)
+    disk_extra_chunks: list[np.ndarray] = []
+
+    def cell_lod_profile(cname_p: str, bt_p: int, mat_idx_p: int):
+        """Return (allow_lod, e1, e2, allow_cull, c1_params, c2_params) for strict sub-pixel LOD1/LOD2."""
+        if bt_p in (0, 1, 8):
+            return (False, 0.0, 0.0, False, None, None)
+        if cname_p.startswith(("ExtSign_", "InSign_", "NoShadUnlit_")):
+            return (False, 0.0, 0.0, False, None, None)
+        m_info = materials[mat_idx_p]
+        mn = m_info["name"]
+        mfl = int(m_info["flags"])
+        if mn.startswith("标牌") or mn in UNLIT_OR_DECAL_MATS:
+            return (False, 0.0, 0.0, False, None, None)
+        is_lt = ((mfl & MAT_LIGHT) != 0) or (mn in ("light", "light_corr", "light_outdoor", "教室 · 灯片与投影"))
+        is_tr = (mfl & MAT_TRANSPARENT) != 0
+        # c_params = (c_max, c_thin_mid, c_thin_len, c_sheet_thick, c_rod_cap, c_rod_ratio)
+        # Structural rods >= 22-24 cm (desk legs, bunk-bed posts, chair frames, balusters) stay in is_rod (end-cap strip) rather than whole-cull
+        if bt_p == 2:  # Indoor (0..32m)
+            return (
+                True, 0.0075, 0.0138, not (is_lt or is_tr),
+                (0.020, 0.008, 0.16, 0.009, 0.055, 3.5),
+                (0.034, 0.013, 0.22, 0.018, 0.085, 3.2),
+            )
+        if bt_p == 6:  # Hall (0..52m)
+            return (
+                True, 0.0090, 0.0185, not (is_lt or is_tr),
+                (0.022, 0.009, 0.18, 0.010, 0.055, 3.5),
+                (0.038, 0.014, 0.24, 0.020, 0.090, 3.2),
+            )
+        if bt_p == 5:  # Koi (0..28m): zero culling so every koi/fin stays intact; curved QEM only
+            return (
+                True, 0.0078, 0.0145, False,
+                (0.0, 0.0, 0.0, 0.0, 0.0, 99.0),
+                (0.0, 0.0, 0.0, 0.0, 0.0, 99.0),
+            )
+        if bt_p == 3:  # ShellDetail (0..90m)
+            if cname_p.startswith(("ShellDetail_Hero_", "ShellDetail_Rim_", "ShellDetail_Brg_", "ShellDetail_Uw_")):
+                return (
+                    True, 0.0105, 0.0235, False,
+                    (0.0, 0.0, 0.0, 0.008, 0.045, 3.8),
+                    (0.0, 0.0, 0.0, 0.016, 0.075, 3.5),
+                )
+            if cname_p.startswith("ShellDetail_Fol_"):
+                # Keep all >= 6.2cm shrub & hanging balcony leaf cards intact; only cull tiny micro-petals/stems
+                return (
+                    True, 0.0105, 0.0230, not (is_lt or is_tr),
+                    (0.036, 0.008, 0.18, 0.008, 0.040, 3.8),
+                    (0.062, 0.014, 0.30, 0.014, 0.065, 3.5),
+                )
+            return (
+                True, 0.0105, 0.0230, not (is_lt or is_tr),
+                (0.024, 0.009, 0.18, 0.010, 0.055, 3.5),
+                (0.040, 0.014, 0.24, 0.022, 0.090, 3.2),
+            )
+        # bt in (4, 7): Outer skyline, LightNoShad, ShellNoShad (never whole-cull lights/glazing/skyline)
+        return (
+            True, 0.0120, 0.0260, False,
+            (0.0, 0.0, 0.0, 0.014 if is_lt else 0.010, 0.055, 3.5),
+            (0.0, 0.0, 0.0, 0.042 if is_lt else 0.022, 0.090, 3.2),
+        )
+
+    # Identify curved/complex primitives actually referenced by LOD-eligible surfaces
+    base_u32_view = disk_all_base.view(np.uint32).reshape(-1, 40)
+    lod_cand_pids: set[int] = set()
+    for cname_s, mdict_s in cell_buckets.items():
+        bt_s = cell_meta_map[cname_s]
+        for mi_s, plist_s in mdict_s.items():
+            allow_s, *_ = cell_lod_profile(cname_s, bt_s, mi_s)
+            if not allow_s:
+                continue
+            for pl_s in plist_s:
+                ist_s = int(pl_s["inst_start"])
+                icnt_s = int(pl_s["inst_count"])
+                pids_s = np.unique(base_u32_view[ist_s : ist_s + icnt_s, 34])
+                for p_s in pids_s:
+                    pid_si = int(p_s)
+                    if not is_ortho_box_prim[pid_si] and prim_descs_list[pid_si][3] >= 24:
+                        lod_cand_pids.add(pid_si)
+
+    t_qem0 = time.time()
+    prim_lod_descs = np.zeros((num_prims_final, 4), dtype=np.uint32)
+    pi_lod_extra: list[np.ndarray] = []
+    cur_extra_pi_off = int(pi_cw_base.shape[0])
+    simplified_prim_cnt = 0
+    for pid_l, (vo_l, vc_l, io_l, ic_l) in enumerate(prim_descs_list):
+        prim_lod_descs[pid_l] = (io_l, ic_l, io_l, ic_l)
+        if pid_l not in lod_cand_pids or vc_l <= 0 or ic_l < 24:
+            continue
+        pts_l = pv_all[vo_l : vo_l + vc_l, 0:3]
+        nrm_l = pv_all[vo_l : vo_l + vc_l, 3:6]
+        uv_l = pv_all[vo_l : vo_l + vc_l, 6:8]
+        base_ix = pi_cw_base[io_l : io_l + ic_l]
+        l1_ix = _simplify_prim_shared_verts(pts_l, nrm_l, uv_l, base_ix, 0.44, 0.085, 0.28)
+        l2_ix = _simplify_prim_shared_verts(pts_l, nrm_l, uv_l, l1_ix, 0.45, 0.190, 0.08)
+        if int(l1_ix.shape[0]) < ic_l:
+            l1_io = cur_extra_pi_off
+            l1_ic = int(l1_ix.shape[0])
+            pi_lod_extra.append(l1_ix)
+            cur_extra_pi_off += l1_ic
+        else:
+            l1_io, l1_ic = io_l, ic_l
+        if int(l2_ix.shape[0]) < l1_ic:
+            l2_io = cur_extra_pi_off
+            l2_ic = int(l2_ix.shape[0])
+            pi_lod_extra.append(l2_ix)
+            cur_extra_pi_off += l2_ic
+        else:
+            l2_io, l2_ic = l1_io, l1_ic
+        if l1_ic < ic_l or l2_ic < ic_l:
+            simplified_prim_cnt += 1
+        prim_lod_descs[pid_l] = (l1_io, l1_ic, l2_io, l2_ic)
+
+    pi_cw = np.concatenate([pi_cw_base, *pi_lod_extra], axis=0) if pi_lod_extra else pi_cw_base
+    log(
+        f"Simplified {simplified_prim_cnt}/{len(lod_cand_pids)} curved primitives for shared-vertex LOD1/LOD2 "
+        f"(+{int(pi_cw.shape[0] - pi_cw_base.shape[0]):,} prim indices in {(time.time() - t_qem0) * 1000:.0f} ms)"
+    )
+
+    base_u32_view[:, 39] = 0x0FFF  # default: mask1=0x3F, mask2=0x3F, lod1_tri_off=0
+    inst_lod2_tri_off_base = np.zeros((int(disk_all_base.shape[0]),), dtype=np.uint32)
+    inst_lod2_tri_off_extra: list[np.ndarray] = []
+    subrange_lod_cache: dict[tuple[int, int], tuple[tuple, int, int, int]] = {}
+    popcount_lut = np.array([bin(m).count("1") for m in range(64)], dtype=np.int32)
+
+    def prepare_subrange_lod(ist_in: int, icnt_in: int, wmat_in: np.ndarray, prof_key: tuple, allow_cull: bool, c1_p: tuple, c2_p: tuple):
+        w3 = wmat_in[:3, :3].astype(np.float32)
+        w_sig = tuple(round(float(x), 3) for x in np.linalg.norm(w3, axis=0))
+        req_sig = (prof_key, w_sig)
+        if (ist_in, icnt_in) in subrange_lod_cache:
+            prev_sig, out_ist, s_l1_ic, s_l2_ic = subrange_lod_cache[(ist_in, icnt_in)]
+            if prev_sig == req_sig:
+                return out_ist, s_l1_ic, s_l2_ic
+            clone_key = (ist_in, icnt_in, req_sig)
+            if clone_key in subrange_lod_cache:
+                _, c_ist, c_l1, c_l2 = subrange_lod_cache[clone_key]
+                return c_ist, c_l1, c_l2
+            new_ist = int(disk_all_base.shape[0]) + sum(int(ch.shape[0]) for ch in disk_extra_chunks)
+            cloned_rows = disk_all_base[ist_in : ist_in + icnt_in].copy()
+            cloned_l2 = np.zeros((icnt_in,), dtype=np.uint32)
+            disk_extra_chunks.append(cloned_rows)
+            inst_lod2_tri_off_extra.append(cloned_l2)
+            tgt_f32 = cloned_rows.view(np.float32).reshape(-1, 40)
+            tgt_u32 = cloned_rows.view(np.uint32).reshape(-1, 40)
+            tgt_l2 = cloned_l2
+            write_ist = new_ist
+        else:
+            tgt_f32 = disk_all_base[ist_in : ist_in + icnt_in].view(np.float32).reshape(-1, 40)
+            tgt_u32 = disk_all_base[ist_in : ist_in + icnt_in].view(np.uint32).reshape(-1, 40)
+            tgt_l2 = inst_lod2_tri_off_base[ist_in : ist_in + icnt_in]
+            write_ist = ist_in
+
+        pids_sub = tgt_u32[:, 34]
+        pdims_sub = prim_local_dims[pids_sub]
+        vc0 = tgt_f32[:, 0:3] @ w3.T
+        vc1 = tgt_f32[:, 4:7] @ w3.T
+        vc2 = tgt_f32[:, 8:11] @ w3.T
+        ex = np.linalg.norm(vc0, axis=1) * pdims_sub[:, 0]
+        ey = np.linalg.norm(vc1, axis=1) * pdims_sub[:, 1]
+        ez = np.linalg.norm(vc2, axis=1) * pdims_sub[:, 2]
+        ext3 = np.stack([ex, ey, ez], axis=1)
+        ord3 = np.argsort(ext3, axis=1)
+        s_ext = np.take_along_axis(ext3, ord3, axis=1)
+        d0_arr, d1_arr, d2_arr = s_ext[:, 0], s_ext[:, 1], s_ext[:, 2]
+        ax_min_arr, ax_max_arr = ord3[:, 0], ord3[:, 2]
+        ortho_flags = is_ortho_box_prim[pids_sub]
+
+        def eval_level(cp: tuple, lod_col: int):
+            c_max, c_tmid, c_tlen, c_sheet, c_rod, c_rratio = cp
+            masks = np.full((icnt_in,), 0x3F, dtype=np.int32)
+            if allow_cull:
+                culled = (d2_arr < c_max) | ((d1_arr < c_tmid) & (d2_arr < c_tlen))
+                masks[culled] = 0
+            alive_box = ortho_flags & (masks != 0)
+            if np.any(alive_box):
+                b_sel = np.nonzero(alive_box)[0]
+                d0_b = d0_arr[b_sel]
+                d1_b = d1_arr[b_sel]
+                d2_b = d2_arr[b_sel]
+                amin_b = ax_min_arr[b_sel]
+                amax_b = ax_max_arr[b_sel]
+                is_sheet = (d0_b < c_sheet) & (d1_b >= 3.5 * np.maximum(d0_b, 1e-5))
+                is_rod = (~is_sheet) & (d2_b >= c_rratio * np.maximum(d1_b, 1e-5)) & (d1_b <= c_rod)
+                if np.any(is_sheet):
+                    sh_idx = b_sel[is_sheet]
+                    masks[sh_idx] = 3 << (2 * amin_b[is_sheet])
+                if np.any(is_rod):
+                    rd_idx = b_sel[is_rod]
+                    masks[rd_idx] = 0x3F & ~(3 << (2 * amax_b[is_rod]))
+            ics = np.where(
+                masks == 0,
+                0,
+                np.where(ortho_flags, popcount_lut[masks] * 6, prim_lod_descs[pids_sub, lod_col].astype(np.int32)),
+            )
+            return masks.astype(np.uint32), ics.astype(np.int64)
+
+        m1_arr, ic1_arr = eval_level(c1_p, 1)
+        m2_arr, ic2_arr = eval_level(c2_p, 3)
+        off1_arr = np.zeros((icnt_in,), dtype=np.int64)
+        off2_arr = np.zeros((icnt_in,), dtype=np.int64)
+        if icnt_in > 1:
+            off1_arr[1:] = np.cumsum(ic1_arr[:-1])
+            off2_arr[1:] = np.cumsum(ic2_arr[:-1])
+        tot_l1 = int(off1_arr[-1] + ic1_arr[-1]) if icnt_in > 0 else 0
+        tot_l2 = int(off2_arr[-1] + ic2_arr[-1]) if icnt_in > 0 else 0
+        tri_off1 = (off1_arr // 3).astype(np.uint32)
+        tri_off2 = (off2_arr // 3).astype(np.uint32)
+        assert int(tri_off1.max(initial=0)) < (1 << 20), f"lod1_tri_off overflow: {tri_off1.max()}"
+        tgt_u32[:, 39] = (m1_arr & 0x3F) | ((m2_arr & 0x3F) << 6) | (tri_off1 << 12)
+        tgt_l2[:] = tri_off2
+        res_entry = (req_sig, write_ist, tot_l1, tot_l2)
+        if write_ist == ist_in:
+            subrange_lod_cache[(ist_in, icnt_in)] = res_entry
+        else:
+            subrange_lod_cache[(ist_in, icnt_in, req_sig)] = res_entry
+        return write_ist, tot_l1, tot_l2
+
+    # 4. Sort cells, shelf-pack per-cell UV2 rects for bt in (0, 1), and build placements/surfaces tables
     def cell_sort_key(cname: str):
         bt = cell_meta_map[cname]
         return (bt, cname)
 
     cells_meta = []
     surfaces_list = []
+    surf_lod_meta_list = []
     placements_list = []
+    inst_uv2_off_list = []
+    uv2_rects_all = []
     max_surf_verts = 0
     max_surf_indices = 0
     total_verts = 0
     total_indices = 0
+    total_lod_elig_tris = 0
+    total_lod1_tris = 0
+    total_lod2_tris = 0
+    lod1_surf_cnt = 0
+    lod2_surf_cnt = 0
+    uv2_texel_sum = 0
 
     for cname in sorted(cell_buckets.keys(), key=cell_sort_key):
         bt = cell_meta_map[cname]
+        has_uv2 = bt in (0, 1)
+        atlas_w = 0
+        atlas_h = 0
+        eff_density = 0.0
+        pl_uv2_base_map = {}  # (mat_idx, local_pl_idx) -> int
+
+        if has_uv2:
+            density = cell_density_map.get(cname, 2.0)
+            eff_density = density
+            face_specs = []
+            inst_entries = []  # (mat_idx, local_pl_idx, li, is_box)
+            item_cursor = 0
+            for mat_idx in sorted(cell_buckets[cname].keys()):
+                plist = cell_buckets[cname][mat_idx]
+                for lpi, pl in enumerate(plist):
+                    wpos = pl["wpos"]
+                    idx_arr = pl["idx"]
+                    pids = pl["pids"]
+                    o_lv, o_vc, o_li, o_ic = pl["orig_v_ranges"]
+                    for li in range(int(pl["inst_count"])):
+                        pid = int(pids[li])
+                        is_box = bool(is_box_prim[pid])
+                        vo = int(o_lv[li])
+                        vc = int(o_vc[li])
+                        io = int(o_li[li])
+                        ic = int(o_ic[li])
+                        vp = wpos[vo : vo + vc]
+                        inst_entries.append((mat_idx, lpi, li, is_box))
+                        if is_box and vc == 24:
+                            bmin_i = vp.min(axis=0)
+                            bmax_i = vp.max(axis=0)
+                            d_i = bmax_i - bmin_i
+                            is_buried_jinde = (float(d_i[0]) >= 50.0 and float(d_i[2]) >= 8.0 and float(d_i[1]) >= 3.5)
+                            is_buried_dorm = (float(d_i[0]) >= 60.0 and float(d_i[2]) >= 7.0 and float(d_i[1]) >= 2.8)
+                            is_buried_slab = is_buried_jinde or is_buried_dorm
+                            box_mid_y = float(vp[:, 1].mean())
+                            for fi in range(6):
+                                fv = vp[fi * 4 : fi * 4 + 4]
+                                fn = np.cross(fv[2] - fv[0], fv[1] - fv[0])
+                                fn_len = float(np.linalg.norm(fn))
+                                fny = float(fn[1] / fn_len) if fn_len > 1e-6 else 0.0
+                                is_ground_underside = (
+                                    abs(fny) > 0.9
+                                    and float(fv[:, 1].mean()) < box_mid_y - 1e-4
+                                    and float(fv[:, 1].max()) <= 0.08
+                                )
+                                if (is_buried_slab and abs(fny) > 0.9) or is_ground_underside:
+                                    face_specs.append((item_cursor, fi, 2, 2))
+                                    continue
+                                w_m = float(np.linalg.norm(fv[1] - fv[0]))
+                                h_m = float(np.linalg.norm(fv[2] - fv[0]))
+                                if w_m < 1e-4 or h_m < 1e-4:
+                                    w_m = float(np.linalg.norm(fv[2] - fv[1]))
+                                    h_m = float(np.linalg.norm(fv[3] - fv[0]))
+                                w_px = max(2, min(1024, int(math.ceil(max(w_m, 0.01) * density))))
+                                h_px = max(2, min(1024, int(math.ceil(max(h_m, 0.01) * density))))
+                                face_specs.append((item_cursor, fi, w_px, h_px))
+                        else:
+                            area = 0.0
+                            if ic >= 3 and (ic % 3) == 0:
+                                tris = idx_arr[io : io + ic].reshape(-1, 3)
+                                e1 = wpos[tris[:, 1]] - wpos[tris[:, 0]]
+                                e2 = wpos[tris[:, 2]] - wpos[tris[:, 0]]
+                                area = float(0.5 * np.linalg.norm(np.cross(e1, e2), axis=1).sum())
+                            side = max(4, min(512, int(math.ceil(math.sqrt(max(area, 0.01)) * density))))
+                            bdims = vp.max(axis=0) - vp.min(axis=0)
+                            max_ext = float(np.max(bdims))
+                            if density <= 2.5 and max_ext > 12.0 and area > 4.0:
+                                side = max(side, min(64, int(math.ceil(max_ext * 1.15 * density))))
+                            face_specs.append((item_cursor, 0, side, side))
+                        item_cursor += 1
+
+            rects, atlas_w, atlas_h, _util = _pack_box_uv2_shelf(face_specs, margin=1, max_dim=2048)
+            uv2_texel_sum += atlas_w * atlas_h
+
+            # Allocate contiguous inst_uv2_off ranges per placement (safe against shared inst_start!)
+            cur_item = 0
+            for mat_idx in sorted(cell_buckets[cname].keys()):
+                plist = cell_buckets[cname][mat_idx]
+                for lpi, pl in enumerate(plist):
+                    pl_uv2_base_map[(mat_idx, lpi)] = len(inst_uv2_off_list)
+                    for li in range(int(pl["inst_count"])):
+                        _, _, _, is_box = inst_entries[cur_item]
+                        r_base = len(uv2_rects_all)
+                        if is_box:
+                            inst_uv2_off_list.append(r_base | 0x80000000)
+                            for fi in range(6):
+                                uv2_rects_all.append(rects[(cur_item, fi)])
+                        else:
+                            inst_uv2_off_list.append(r_base)
+                            uv2_rects_all.append(rects[(cur_item, 0)])
+                        cur_item += 1
+
         surf_start = len(surfaces_list)
         for mat_idx in sorted(cell_buckets[cname].keys()):
             plist = cell_buckets[cname][mat_idx]
+            allow_lod, lod1_edge, lod2_edge, allow_cull, c1_params, c2_params = cell_lod_profile(cname, bt, mat_idx)
+            prof_sig = (allow_cull, c1_params, c2_params)
             place_start = len(placements_list)
             surf_v = 0
             surf_i = 0
+            surf_l1_i = 0
+            surf_l2_i = 0
             surf_min = np.array([1e30, 1e30, 1e30], dtype=np.float32)
             surf_max = np.array([-1e30, -1e30, -1e30], dtype=np.float32)
             surf_flags = 0
-            for pl in plist:
+            for lpi, pl in enumerate(plist):
+                use_ist = int(pl["inst_start"])
+                icnt_pl = int(pl["inst_count"])
+                pl_l1_off = 0
+                pl_l2_off = 0
+                if allow_lod:
+                    use_ist, sub_l1, sub_l2 = prepare_subrange_lod(
+                        use_ist, icnt_pl, pl["world_mat"], prof_sig, allow_cull, c1_params, c2_params
+                    )
+                    pl_l1_off = surf_l1_i
+                    pl_l2_off = surf_l2_i
+                    surf_l1_i += sub_l1
+                    surf_l2_i += sub_l2
                 wmat_col = np.asarray(pl["world_mat"].T, dtype=np.float32).ravel()
+                uv2_base = pl_uv2_base_map.get((mat_idx, lpi), 0xFFFFFFFF) if has_uv2 else 0xFFFFFFFF
                 placements_list.append(
                     struct.pack(
                         "<16f8I",
                         *wmat_col.tolist(),
-                        int(pl["inst_start"]),
-                        int(pl["inst_count"]),
+                        use_ist,
+                        icnt_pl,
                         surf_v,
                         surf_i,
                         int(pl["flags"]),
-                        0,
-                        0,
-                        0,
+                        int(uv2_base),
+                        pl_l1_off,
+                        pl_l2_off,
                     )
                 )
                 surf_v += int(pl["v_count"])
@@ -1489,12 +2849,42 @@ def export_parametric_campus(
                 surf_min = np.minimum(surf_min, pl["aabb_min"])
                 surf_max = np.maximum(surf_max, pl["aabb_max"])
                 surf_flags |= int(pl["flags"])
+                pl.pop("wpos", None)
+                pl.pop("idx", None)
+                pl.pop("pids", None)
+                pl.pop("orig_v_ranges", None)
 
-            # Guard non-degenerate AABB
             for ax in range(3):
                 if surf_max[ax] - surf_min[ax] < 1e-4:
                     surf_max[ax] = surf_min[ax] + 1e-4
 
+            out_l1_ic = 0xFFFFFFFF
+            out_l2_ic = 0xFFFFFFFF
+            if allow_lod and surf_i > 36:
+                total_lod_elig_tris += surf_i // 3
+                emit_l1 = (surf_l1_i > 0) and (surf_l1_i <= int(surf_i * 0.88))
+                base_for_l2 = surf_l1_i if emit_l1 else surf_i
+                emit_l2 = (surf_l2_i > 0) and (surf_l2_i <= int(base_for_l2 * (0.88 if emit_l1 else 0.85)))
+                if emit_l1:
+                    out_l1_ic = surf_l1_i
+                    lod1_surf_cnt += 1
+                    total_lod1_tris += surf_l1_i // 3
+                else:
+                    total_lod1_tris += surf_i // 3
+                if emit_l2:
+                    out_l2_ic = surf_l2_i
+                    lod2_surf_cnt += 1
+                    total_lod2_tris += surf_l2_i // 3
+                else:
+                    total_lod2_tris += (surf_l1_i if emit_l1 else surf_i) // 3
+            elif allow_lod:
+                total_lod_elig_tris += surf_i // 3
+                total_lod1_tris += surf_i // 3
+                total_lod2_tris += surf_i // 3
+
+            surf_lod_meta_list.append(
+                struct.pack("<2I2f", int(out_l1_ic), int(out_l2_ic), float(lod1_edge), float(lod2_edge))
+            )
             surfaces_list.append(
                 struct.pack(
                     "<6I6f",
@@ -1522,30 +2912,33 @@ def export_parametric_campus(
             "bucket": bt,
             "surface_start": surf_start,
             "surface_count": len(surfaces_list) - surf_start,
+            "has_uv2": has_uv2,
+            "lm_w": atlas_w,
+            "lm_h": atlas_h,
+            "lm_density": round(eff_density, 2),
         })
 
     # 5. Finalize binary arrays & SOA byte transpose
     prim_descs_raw = b"".join(struct.pack("<4I", *d) for d in prim_descs_list)
-    if extra_pv_list:
-        pv_all = np.concatenate([pv_src] + extra_pv_list, axis=0)
-        tan_all = np.concatenate([pv_tan] + extra_tan_list, axis=0)
-        pi_all = np.concatenate([pi_src] + extra_pi_list, axis=0)
-    else:
-        pv_all = pv_src
-        tan_all = pv_tan
-        pi_all = pi_src
 
-    prim_verts_raw_arr = np.empty((pv_all.shape[0], 9), dtype=np.uint32)
+    prim_verts_raw_arr = np.empty((pv_all.shape[0], 11), dtype=np.uint32)
     prim_verts_raw_arr[:, 0:8] = np.ascontiguousarray(pv_all, dtype=np.float32).view(np.uint32)
     prim_verts_raw_arr[:, 8] = tan_all
+    prim_verts_raw_arr[:, 9:11] = np.ascontiguousarray(uv2_all, dtype=np.float32).view(np.uint32)
     prim_verts_raw = prim_verts_raw_arr.tobytes()
-    # Reverse triangle winding from OpenGL/glTF CCW to Godot 4 RenderingServer CW front-face convention
-    pi_cw = np.ascontiguousarray(pi_all, dtype=np.uint32)
-    if pi_cw.size >= 3 and (pi_cw.size % 3) == 0:
-        pi_cw = np.ascontiguousarray(pi_cw.reshape(-1, 3)[:, [0, 2, 1]].reshape(-1), dtype=np.uint32)
-    prim_indices_raw = pi_cw.tobytes()
 
-    disk_all = np.concatenate(disk_chunks, axis=0) if disk_chunks else np.zeros((0, 160), dtype=np.uint8)
+    prim_indices_raw = np.ascontiguousarray(pi_cw, dtype=np.uint32).tobytes()
+
+    disk_all = (
+        np.concatenate([disk_all_base, *disk_extra_chunks], axis=0)
+        if disk_extra_chunks
+        else disk_all_base
+    )
+    inst_lod2_tri_off = (
+        np.concatenate([inst_lod2_tri_off_base, *inst_lod2_tri_off_extra], axis=0)
+        if inst_lod2_tri_off_extra
+        else inst_lod2_tri_off_base
+    )
     n_unique_inst = int(disk_all.shape[0])
     plane_stride_u32 = (n_unique_inst + 3) // 4
     plane_stride_bytes = plane_stride_u32 * 4
@@ -1556,6 +2949,29 @@ def export_parametric_campus(
 
     placements_raw = b"".join(placements_list)
     surfaces_raw = b"".join(surfaces_list)
+
+    off_u32 = np.asarray(inst_uv2_off_list, dtype=np.uint32) if inst_uv2_off_list else np.zeros((0,), dtype=np.uint32)
+    rects_u16 = (
+        np.clip(np.asarray(uv2_rects_all, dtype=np.float32) * 65535.0, 0.0, 65535.0).astype(np.uint16)
+        if uv2_rects_all else np.zeros((0, 4), dtype=np.uint16)
+    )
+    lod2_trailer = (
+        struct.pack("<4s3I", b"LOD2", num_prims_final, n_unique_inst, len(surfaces_list))
+        + np.ascontiguousarray(prim_lod_descs, dtype=np.uint32).tobytes()
+        + np.ascontiguousarray(inst_lod2_tri_off, dtype=np.uint32).tobytes()
+        + b"".join(surf_lod_meta_list)
+    )
+    uv2_pack_raw = (
+        struct.pack("<2I", int(off_u32.shape[0]), int(rects_u16.shape[0]))
+        + off_u32.tobytes()
+        + rects_u16.tobytes()
+        + lod2_trailer
+    )
+    log(
+        f"Parametric LOD summary: eligible={total_lod_elig_tris:,} tris -> "
+        f"LOD1={total_lod1_tris:,} ({100.0 * total_lod1_tris / max(1, total_lod_elig_tris):.1f}%, {lod1_surf_cnt} surfs) -> "
+        f"LOD2={total_lod2_tris:,} ({100.0 * total_lod2_tris / max(1, total_lod_elig_tris):.1f}%, {lod2_surf_cnt} surfs)"
+    )
 
     mats_table = []
     for m in materials:
@@ -1594,6 +3010,7 @@ def export_parametric_campus(
         ("placements", placements_raw),
         ("surfaces", surfaces_raw),
         ("meta_json", meta_json_raw),
+        ("uv2_pack", uv2_pack_raw),
     ]
     comp_sections = [(nm, len(raw), zstd_compress(raw, level=9)) for nm, raw in sections]
 
@@ -1601,10 +3018,10 @@ def export_parametric_campus(
     header = struct.pack(
         "<4s10I",
         b"SHPP",
-        1,
+        2,
         len(prim_descs_list),
         int(pv_all.shape[0]),
-        int(pi_all.shape[0]),
+        int(pi_cw.shape[0]),
         n_unique_inst,
         len(placements_list),
         len(cells_meta),
@@ -1621,12 +3038,15 @@ def export_parametric_campus(
 
     total_bytes = out_path.stat().st_size
     parts_str = ", ".join(f"{nm}={len(cb)/1048576:.2f}M" for nm, _rs, cb in comp_sections)
+    uv2_layers = uv2_texel_sum / float(1024 * 1024)
     log(
-        f"Wrote {out_path.relative_to(REPO_ROOT)} ({total_bytes / 1048576:.2f} MiB): "
-        f"{len(cells_meta)} cells, {len(surfaces_list)} surfaces, "
+        f"Wrote {out_path.relative_to(REPO_ROOT)} v2 ({total_bytes / 1048576:.2f} MiB): "
+        f"{len(cells_meta)} cells ({sum(1 for c in cells_meta if c['has_uv2'])} UV2), {len(surfaces_list)} surfaces, "
         f"{n_unique_inst} unique insts, {len(placements_list)} placements, "
-        f"{total_verts:,} verts, {total_indices // 3:,} tris | {parts_str}"
+        f"{total_verts:,} verts, {total_indices // 3:,} tris | "
+        f"UV2={len(off_u32)} insts / {len(rects_u16)} rects / ~{uv2_layers:.2f}x 1024² | {parts_str}"
     )
+    return occluder_chunks
     return occluder_chunks
 
 
@@ -1913,6 +3333,1349 @@ def generate_cloud_textures():
     _log_quantiles("2D.A (overcast)", w_a)
 
 
+def classify_light_zone(tn: str, x: float, y: float, z: float) -> str | None:
+    if "门廊及云纹水景" in tn:
+        return "Zone_JindePorch"
+    if tn.startswith("进德楼"):
+        fl = max(1, min(6, int((y - 0.1) // 4.05) + 1))
+        return f"Zone_Jinde_F{fl}"
+    if tn.startswith(("西南 · 连接厅", "西南角", "修业楼", "西北")):
+        fl = max(1, min(6, int((y - 0.1) // 4.05) + 1))
+        return f"Zone_WestWing_F{fl}"
+    if tn.startswith(("东南 · 连接厅", "东南角", "致知楼", "东北")):
+        fl = max(1, min(6, int((y - 0.1) // 4.05) + 1))
+        return f"Zone_EastWing_F{fl}"
+    if "门头与雨棚" in tn:
+        return "Zone_GewuPorch"
+    if tn.startswith("格物楼"):
+        if "东阶梯教室" in tn:
+            return "Zone_EastLecture"
+        if "西阶梯教室" in tn:
+            return "Zone_WestLecture"
+        fl = max(1, min(5, int((y - 0.1) // 4.05) + 1))
+        return f"Zone_Gewu_F{fl}"
+    if "西校道大台阶" in tn:
+        return "Zone_LibGrandSteps"
+    if tn.startswith("图书馆"):
+        return "Zone_Library"
+    if tn.startswith("聚菁园"):
+        return "Zone_Jujing"
+    if tn.startswith("德政楼"):
+        fl = max(1, min(6, int((y - 2.16) // 3.8) + 1))
+        return f"Zone_Dezheng_F{fl}"
+    if tn.startswith("奥翔楼"):
+        fl = 1 if y < 5.5 else (2 if y < 9.5 else 3)
+        return f"Zone_HFI_F{fl}"
+    if tn.startswith("自华园 · 北楼"):
+        fl = max(1, min(7, int((y - 0.07) // 3.3) + 1))
+        return f"Zone_DormN_F{fl}"
+    if tn.startswith("自华园 · 南楼"):
+        fl = max(1, min(7, int((y - 0.07) // 3.3) + 1))
+        return f"Zone_DormS_F{fl}"
+    if tn.startswith("师生食堂"):
+        return "Zone_Canteen"
+    if tn.startswith("体育馆"):
+        if "四楼礼堂" in tn:
+            return "Zone_Auditorium"
+        if "四楼环廊" in tn:
+            return "Zone_Gym_Ring4F"
+        if "入口层篮球馆" in tn:
+            return "Zone_Gym_Court"
+        return "Zone_Gym_FoyerStair"
+    if tn.startswith("田径场看台"):
+        return "Zone_TrackStand"
+    if "林下展廊" in tn:
+        return "Zone_EastGallery"
+    if "气排球场" in tn:
+        return "Zone_AirVolley"
+    if "题名墙" in tn:
+        return "Zone_HonorWall"
+    return None
+
+
+def classify_luminaire(
+    top_nm: str, node_nm: str, wx: float, wy: float, wz: float, sub_role: str = ""
+) -> tuple[str, str | None, str | None]:
+    """Single source of truth for luminaire semantics across material assignment, LightmapGI baking, and runtime OmniLight3Ds.
+
+    Returns (environment, bake_zone, runtime_kind):
+      - environment: 'outdoor' | 'corridor' | 'indoor'
+      - bake_zone: 'Zone_*' if baked as static SpotLight3D, else None
+      - runtime_kind: 'street' | 'bollard' | 'floodlight' | 'canopy' if anchored to a real outdoor fixture head, else None
+    """
+    if top_nm in ("天际线", "校界"):
+        return ("outdoor", None, None)
+    if "轿厢" in top_nm:
+        return ("indoor", None, None)
+    # Enclosed furniture/shelf/trophy/warmer accent strips: keep emissive mesh only, no room SpotLight3D
+    if (
+        "奖杯柜" in node_nm
+        or ("小卖部" in node_nm and wy < 2.32)
+        or (top_nm == "师生食堂" and 123.3 <= wx <= 125.0 and -81.2 <= wz <= -76.0 and wy < 2.72)
+        or ("首层穿堂" in node_nm and abs(wx) > 6.45 and wy < 3.28)
+    ):
+        return ("indoor", None, None)
+
+    # Pure open-air streetlamps & lawn bollards (runtime OmniLight3D + rain halo; sunny scale 0.24 via light_outdoor)
+    if "场地" in top_nm:
+        return ("outdoor", None, "street" if wy >= 3.5 else "bollard")
+    if "校门与进德广场" in top_nm:
+        return ("outdoor", None, "street" if wy >= 3.5 else None)
+    if "聚清园" in top_nm:
+        return ("outdoor", None, "bollard")
+    if "校友园草坪" in top_nm:
+        return ("outdoor", None, "bollard" if wy < 2.0 else "street")
+    if "聚菁" in top_nm and wx >= -104.5:
+        return ("outdoor", None, "street")
+
+    # Baked outdoor / semi-outdoor sports, gallery, archway, grand steps & entrance canopies (light_outdoor sunny 0.24)
+    if "气排球场" in top_nm:
+        return ("outdoor", "Zone_AirVolley", "floodlight")
+    if "林下展廊" in top_nm:
+        return ("outdoor", "Zone_EastGallery", None)
+    if "题名墙" in top_nm:
+        rt_k = "canopy" if (wy >= 5.0 and abs(wx) < 0.6) else None
+        return ("outdoor", "Zone_HonorWall" if wy >= 1.7 else None, rt_k)
+    if "西校道大台阶" in top_nm:
+        rt_k = "canopy" if (wy >= 6.0 and -83.6 <= wx <= -82.6 and 30.2 <= wz <= 31.2) else None
+        return ("outdoor", "Zone_LibGrandSteps", rt_k)
+    if "门廊及云纹水景" in top_nm:
+        return ("outdoor", "Zone_JindePorch", None)
+    if "门头与雨棚" in top_nm:
+        return ("outdoor", "Zone_GewuPorch", None)
+    if sub_role == "ground":
+        return ("outdoor", None, None)
+
+    is_corr = (
+        any(k in top_nm for k in ("连廊", "走廊", "外廊", "环廊", "连接厅", "楼梯", "教室与架空层", "门厅"))
+        or (top_nm in ("自华园 · 北楼", "自华园 · 南楼") and "内饰" not in top_nm)
+        or (top_nm.startswith(("进德楼", "格物楼", "致知楼", "修业楼")) and wy < 4.1)
+        or (("东阶梯教室" in top_nm or "西阶梯教室" in top_nm) and wz >= -40.3)
+    )
+    zname = classify_light_zone(top_nm, wx, wy, wz)
+    return ("corridor" if is_corr else "indoor", zname, None)
+
+
+def export_indoor_lights(manifest: dict, campus_data: dict, expander: Lv2Expander, top_ancestor_name, out_path: Path, static_nodes: list | None = None):
+    nodes = manifest["nodes"]
+    materials = manifest["materials"]
+    gym_arena_zones = {"Zone_Gym_Court", "Zone_Auditorium"}
+    hall_tall_zones = {"Zone_Library", "Zone_EastLecture", "Zone_WestLecture", "Zone_Canteen"}
+    outdoor_night_only_zones = {"Zone_EastGallery", "Zone_AirVolley", "Zone_HonorWall"}
+    canopy_porch_zones = {"Zone_LibGrandSteps", "Zone_JindePorch", "Zone_GewuPorch"}
+
+    # 1. Pre-build vectorized solid-geometry obstacle index (boxes OBB + non-box closed meshes)
+    # Used for: (a) skipping lights buried inside unmodeled solid building masses (e.g. HFI east solid core),
+    # (b) clearing clustered SpotLight3Ds below ceiling housings/beams/soffits & measuring true local floor height,
+    # (c) ensuring zero explicit LightmapProbes sit inside walls, tabletops, landings, or solid masses.
+    pdescs = manifest["primDescs"]
+    pv_obs = expander.prim_verts
+    pi_obs = expander.prim_indices.astype(np.int64)
+    obs_excl_flags = (
+        MAT_UNLIT | MAT_TRANSPARENT | MAT_MIRROR | MAT_WATER
+        | MAT_FOLIAGE | MAT_LIGHT | MAT_ALPHA_TEST | MAT_ADDITIVE_BEAM
+    )
+    obs_excl_names = (
+        "water", "mirror", "canopy", "hedge", "leaf",
+        "jindeGlass", "stairGlass", "liftGlass", "食堂 · 透明玻璃", "glazing",
+    )
+    prim_bmin = np.zeros((len(pdescs), 3), dtype=np.float64)
+    prim_bmax = np.zeros((len(pdescs), 3), dtype=np.float64)
+    for pid, pd in enumerate(pdescs):
+        vc_p = int(pd["vertexCount"])
+        if vc_p > 0:
+            vo_p = int(pd["vertexOffset"])
+            vp_p = pv_obs[vo_p : vo_p + vc_p, 0:3]
+            prim_bmin[pid] = vp_p.min(axis=0)
+            prim_bmax[pid] = vp_p.max(axis=0)
+
+    box_wbmin, box_wbmax, box_invA, box_T, box_l0, box_l1, box_axlen, box_A = [], [], [], [], [], [], [], []
+    mesh_obs = []
+    probe_nodes = static_nodes if static_nodes is not None else [(i, nd) for i, nd in enumerate(nodes) if nd["chunkType"] == 1 and (nd["flags"] & 2) != 0]
+    for ni_o, nd in probe_nodes:
+        if nd["chunkType"] != 1 or nd["chunkIndex"] < 0 or nd["materialIndex"] < 0:
+            continue
+        if (nd["flags"] & 2) == 0:
+            continue
+        tn_o = top_ancestor_name(ni_o)
+        if tn_o in ("天际线", "校界") or "锦鲤" in tn_o or tn_o.startswith(("毕业季", "礼堂 · 光束", "社团日", "拾叶")):
+            continue
+        mat_o = materials[int(nd["materialIndex"])]
+        if (int(mat_o["flags"]) & obs_excl_flags) != 0 or mat_o["name"] in obs_excl_names:
+            continue
+        ch_o = expander.chunks[int(nd["chunkIndex"])]
+        st_o, ct_o = int(ch_o["instanceOffset"]), int(ch_o["instanceCount"])
+        if ct_o == 0:
+            continue
+        wmat_o = flat16_to_mat4(nd["worldMat"])
+        pids_o = expander.inst_u32[st_o : st_o + ct_o, 46]
+        for pid_v in np.unique(pids_o):
+            pid_i = int(pid_v)
+            pd_i = pdescs[pid_i]
+            vc_i, ic_i = int(pd_i["vertexCount"]), int(pd_i["indexCount"])
+            if vc_i == 0 or ic_i < 3 or (ic_i % 3) != 0:
+                continue
+            sel_i = np.nonzero(pids_o == pid_v)[0]
+            g_ids_i = st_o + sel_i
+            m4_i = expander.inst_f32[g_ids_i, 0:16].reshape(len(g_ids_i), 4, 4).astype(np.float64)
+            A_i = np.einsum("nij,jk->nik", m4_i[:, :3, :3], wmat_o[:3, :3].T)
+            T_i = m4_i[:, 3, :3] @ wmat_o[:3, :3].T + wmat_o[:3, 3]
+            l0_i, l1_i = prim_bmin[pid_i], prim_bmax[pid_i]
+            corners_i = np.array(
+                [[cx_c, cy_c, cz_c] for cx_c in (l0_i[0], l1_i[0]) for cy_c in (l0_i[1], l1_i[1]) for cz_c in (l0_i[2], l1_i[2])],
+                dtype=np.float64,
+            )
+            wc_i = np.einsum("cj,njk->nck", corners_i, A_i) + T_i[:, None, :]
+            wbmin_i, wbmax_i = wc_i.min(axis=1), wc_i.max(axis=1)
+            wsz_i = wbmax_i - wbmin_i
+            keep_i = (
+                (wbmax_i[:, 0] >= -135.0) & (wbmin_i[:, 0] <= 185.0)
+                & (wbmax_i[:, 1] >= -0.6) & (wbmin_i[:, 1] <= 32.0)
+                & (wbmax_i[:, 2] >= -140.0) & (wbmin_i[:, 2] <= 115.0)
+                & (wsz_i[:, 0] >= 0.025) & (wsz_i[:, 1] >= 0.025) & (wsz_i[:, 2] >= 0.025)
+            )
+            if not np.any(keep_i):
+                continue
+            A_i = A_i[keep_i]
+            T_i = T_i[keep_i]
+            wbmin_i = wbmin_i[keep_i]
+            wbmax_i = wbmax_i[keep_i]
+            if vc_i == 24 and ic_i == 36:
+                dets_i = np.linalg.det(A_i)
+                ok_i = np.abs(dets_i) > 1e-8
+                if not np.any(ok_i):
+                    continue
+                A_i = A_i[ok_i]
+                T_i = T_i[ok_i]
+                wbmin_i = wbmin_i[ok_i]
+                wbmax_i = wbmax_i[ok_i]
+                invA_i = np.linalg.inv(A_i)
+                ax_i = np.linalg.norm(A_i, axis=2)
+                n_k = len(A_i)
+                box_wbmin.append(wbmin_i)
+                box_wbmax.append(wbmax_i)
+                box_invA.append(invA_i)
+                box_A.append(A_i)
+                box_T.append(T_i)
+                box_l0.append(np.broadcast_to(l0_i, (n_k, 3)).copy())
+                box_l1.append(np.broadcast_to(l1_i, (n_k, 3)).copy())
+                box_axlen.append(ax_i)
+            else:
+                vo_i, io_i = int(pd_i["vertexOffset"]), int(pd_i["indexOffset"])
+                lp_v = pv_obs[vo_i : vo_i + vc_i, 0:3].astype(np.float64)
+                pidx_v = pi_obs[io_i : io_i + ic_i].reshape(-1, 3)
+                for ii in range(len(A_i)):
+                    mesh_obs.append((wbmin_i[ii], wbmax_i[ii], lp_v, pidx_v, A_i[ii], T_i[ii]))
+
+    B_MIN = np.concatenate(box_wbmin, axis=0) if box_wbmin else np.zeros((0, 3), dtype=np.float64)
+    B_MAX = np.concatenate(box_wbmax, axis=0) if box_wbmax else np.zeros((0, 3), dtype=np.float64)
+    B_INVA = np.concatenate(box_invA, axis=0) if box_invA else np.zeros((0, 3, 3), dtype=np.float64)
+    B_A = np.concatenate(box_A, axis=0) if box_A else np.zeros((0, 3, 3), dtype=np.float64)
+    B_T = np.concatenate(box_T, axis=0) if box_T else np.zeros((0, 3), dtype=np.float64)
+    B_L0 = np.concatenate(box_l0, axis=0) if box_l0 else np.zeros((0, 3), dtype=np.float64)
+    B_L1 = np.concatenate(box_l1, axis=0) if box_l1 else np.zeros((0, 3), dtype=np.float64)
+    B_AX = np.concatenate(box_axlen, axis=0) if box_axlen else np.zeros((0, 3), dtype=np.float64)
+    M_MIN = np.array([m_o[0] for m_o in mesh_obs], dtype=np.float64) if mesh_obs else np.zeros((0, 3), dtype=np.float64)
+    M_MAX = np.array([m_o[1] for m_o in mesh_obs], dtype=np.float64) if mesh_obs else np.zeros((0, 3), dtype=np.float64)
+    B_SZ_W = (B_L1 - B_L0) * B_AX if B_MIN.shape[0] > 0 else np.zeros((0, 3), dtype=np.float64)
+
+    def inside_deep_solid_mass(px: float, py: float, pz: float) -> bool:
+        if B_MIN.shape[0] == 0:
+            return False
+        hits = np.nonzero(
+            (px >= B_MIN[:, 0]) & (px <= B_MAX[:, 0])
+            & (py >= B_MIN[:, 1]) & (py <= B_MAX[:, 1])
+            & (pz >= B_MIN[:, 2]) & (pz <= B_MAX[:, 2])
+            & (np.minimum(B_SZ_W[:, 0], B_SZ_W[:, 2]) >= 3.2)
+            & (B_SZ_W[:, 1] >= 2.0)
+        )[0]
+        if len(hits) == 0:
+            return False
+        pt = np.array([px, py, pz], dtype=np.float64)
+        for bi in hits.tolist():
+            lp_b = (pt - B_T[bi]) @ B_INVA[bi]
+            pad_b = 0.04 / np.maximum(B_AX[bi], 1e-4)
+            if np.all(lp_b >= B_L0[bi] + pad_b) and np.all(lp_b <= B_L1[bi] - pad_b):
+                return True
+        return False
+
+    RAY6 = np.array(
+        [[1, 0.01, 0.02], [-1, 0.02, -0.01], [0.01, 1, 0.02], [-0.02, -1, 0.01], [0.02, 0.01, 1], [-0.01, 0.02, -1]],
+        dtype=np.float64,
+    )
+    RAY6 /= np.linalg.norm(RAY6, axis=1, keepdims=True)
+
+    def point_blocked(pt: np.ndarray, clearance: float = 0.08):
+        if B_MIN.shape[0] > 0:
+            hits = np.nonzero(
+                (pt[0] >= B_MIN[:, 0] - clearance) & (pt[0] <= B_MAX[:, 0] + clearance)
+                & (pt[1] >= B_MIN[:, 1] - clearance) & (pt[1] <= B_MAX[:, 1] + clearance)
+                & (pt[2] >= B_MIN[:, 2] - clearance) & (pt[2] <= B_MAX[:, 2] + clearance)
+            )[0]
+            for bi in hits.tolist():
+                lp_b = (pt - B_T[bi]) @ B_INVA[bi]
+                ax_b = B_AX[bi]
+                pad_b = clearance / np.maximum(ax_b, 1e-4)
+                if np.all(lp_b >= B_L0[bi] - pad_b) and np.all(lp_b <= B_L1[bi] + pad_b):
+                    sz_w = (B_L1[bi] - B_L0[bi]) * ax_b
+                    dirs_w = B_A[bi] / np.maximum(ax_b[:, None], 1e-6)
+                    d_lo = (lp_b - B_L0[bi]) * ax_b
+                    d_hi = (B_L1[bi] - lp_b) * ax_b
+                    cands = []
+                    for axis_i in range(3):
+                        if d_lo[axis_i] <= 0.95:
+                            w_dir = -dirs_w[axis_i]
+                            for ex_step in (0.14, 0.26, 0.42 if w_dir[1] > 0.7 else 0.36):
+                                bonus = 0.15 if (w_dir[1] > 0.7 and sz_w[1] < 0.75) else 0.0
+                                cands.append((d_lo[axis_i] + ex_step * 0.25 - bonus, pt + w_dir * (d_lo[axis_i] + ex_step)))
+                        if d_hi[axis_i] <= 0.95:
+                            w_dir = dirs_w[axis_i]
+                            for ex_step in (0.14, 0.26, 0.42 if w_dir[1] > 0.7 else 0.36):
+                                bonus = 0.15 if (w_dir[1] > 0.7 and sz_w[1] < 0.75) else 0.0
+                                cands.append((d_hi[axis_i] + ex_step * 0.25 - bonus, pt + w_dir * (d_hi[axis_i] + ex_step)))
+                    cands.sort(key=lambda x: x[0])
+                    return True, [c[1] for c in cands], float(min(sz_w[0], sz_w[2])), float(sz_w[1])
+        if M_MIN.shape[0] > 0:
+            mhits = np.nonzero(
+                (pt[0] >= M_MIN[:, 0] - clearance) & (pt[0] <= M_MAX[:, 0] + clearance)
+                & (pt[1] >= M_MIN[:, 1] - clearance) & (pt[1] <= M_MAX[:, 1] + clearance)
+                & (pt[2] >= M_MIN[:, 2] - clearance) & (pt[2] <= M_MAX[:, 2] + clearance)
+            )[0]
+            for mi_m in mhits.tolist():
+                wb0, wb1, lp_v, pidx_v, A_m, T_m = mesh_obs[mi_m]
+                wp_m = lp_v @ A_m + T_m
+                tris_m = wp_m[pidx_v]
+                if np.linalg.det(A_m) < 0.0:
+                    tris_m = tris_m[:, [0, 2, 1], :]
+                v0_m = tris_m[:, 0]
+                e1_m = tris_m[:, 1] - v0_m
+                e2_m = tris_m[:, 2] - v0_m
+                fn_m = np.cross(e1_m, e2_m)
+                back = 0
+                for d_r in RAY6:
+                    h_r = np.cross(d_r[None, :], e2_m)
+                    a_r = np.einsum("ij,ij->i", e1_m, h_r)
+                    ok_r = np.abs(a_r) > 1e-8
+                    if not np.any(ok_r):
+                        continue
+                    f_r = 1.0 / a_r[ok_r]
+                    s_r = pt - v0_m[ok_r]
+                    u_r = f_r * np.einsum("ij,ij->i", s_r, h_r[ok_r])
+                    q_r = np.cross(s_r, e1_m[ok_r])
+                    vb_r = f_r * np.einsum("j,ij->i", d_r, q_r)
+                    th_r = f_r * np.einsum("ij,ij->i", e2_m[ok_r], q_r)
+                    hit_r = (u_r >= 0.0) & (u_r <= 1.0) & (vb_r >= 0.0) & (u_r + vb_r <= 1.0) & (th_r > 0.0)
+                    if np.any(hit_r):
+                        t_pos = th_r[hit_r]
+                        fn_hit = fn_m[ok_r][hit_r]
+                        bi_r = int(np.argmin(t_pos))
+                        if float(np.dot(d_r, fn_hit[bi_r])) > 0.0:
+                            back += 1
+                if back >= 4:
+                    sz_m = wb1 - wb0
+                    cands = []
+                    if wb1[1] - pt[1] <= 0.95:
+                        bonus = 0.20 if sz_m[1] < 0.75 else 0.0
+                        cands.append((wb1[1] - pt[1] - bonus, np.array([pt[0], wb1[1] + 0.42, pt[2]])))
+                    for ax_i, sgn, bnd in ((0, -1, wb0[0]), (0, 1, wb1[0]), (2, -1, wb0[2]), (2, 1, wb1[2]), (1, -1, wb0[1])):
+                        dist_f = abs(pt[ax_i] - bnd)
+                        if dist_f <= 0.95:
+                            for ex_step in (0.16, 0.36):
+                                cp = pt.copy()
+                                cp[ax_i] = bnd + sgn * ex_step
+                                cands.append((dist_f + ex_step * 0.25, cp))
+                    cands.sort(key=lambda x: x[0])
+                    return True, [c[1] for c in cands], float(min(sz_m[0], sz_m[2])), float(sz_m[1])
+        return False, [], 0.0, 0.0
+
+    def measure_local_floor_y(qx: float, qy_top: float, qz: float, min_drop: float = 0.85) -> float:
+        fl = 0.07
+        if B_MIN.shape[0] == 0:
+            return fl
+        col_hits = np.nonzero(
+            (qx >= B_MIN[:, 0] - 0.05) & (qx <= B_MAX[:, 0] + 0.05)
+            & (qz >= B_MIN[:, 2] - 0.05) & (qz <= B_MAX[:, 2] + 0.05)
+            & (B_MIN[:, 1] <= qy_top + 0.05)
+            & (np.maximum(B_SZ_W[:, 0], B_SZ_W[:, 2]) >= 0.85)
+        )[0]
+        if len(col_hits) == 0:
+            return fl
+        orig = np.array([qx, qy_top + 0.08, qz], dtype=np.float64)
+        invA = B_INVA[col_hits]
+        lo_orig = np.einsum("mj,mjl->ml", orig[None, :] - B_T[col_hits], invA)
+        lo_dir = -invA[:, 1, :]
+        inv_d = np.where(np.abs(lo_dir) > 1e-9, 1.0 / np.where(np.abs(lo_dir) > 1e-9, lo_dir, 1.0), 1e12)
+        t1 = (B_L0[col_hits] - lo_orig) * inv_d
+        t2 = (B_L1[col_hits] - lo_orig) * inv_d
+        tmin = np.minimum(t1, t2).max(axis=1)
+        tmax = np.maximum(t1, t2).min(axis=1)
+        ok_ray = (tmax >= np.maximum(tmin, 0.0)) & (tmax > 0.001)
+        for local_idx in np.nonzero(ok_ray)[0].tolist():
+            y_top = orig[1] - max(0.0, float(tmin[local_idx]))
+            if y_top <= qy_top - min_drop and y_top > fl:
+                fl = y_top
+        return fl
+
+    def sanitize_spotlight_and_floor(
+        cx: float, cy: float, cz: float, comp_pts: list, zname: str = ""
+    ) -> tuple[float, float, float, float]:
+        """Ensure SpotLight3D is clear of walls, ceiling housings/beams/baffles, and measure height above floor."""
+        if zname == "Zone_EastGallery":
+            # Exhibition board LED washers sit flush under a 2.23m visor above 2.035m poster frames; step into walkway
+            cx += 0.26 if cx < 56.0 else -0.26
+            cy = max(cy, 2.08)
+
+        # 1. If averaged cluster centroid landed inside a tall wall/solid block, snap to nearest constituent fixture
+        if B_MIN.shape[0] > 0:
+            pt0 = np.array([cx, cy, cz], dtype=np.float64)
+            whits = np.nonzero(
+                (cx >= B_MIN[:, 0] - 0.28) & (cx <= B_MAX[:, 0] + 0.28)
+                & (cy >= B_MIN[:, 1] - 0.05) & (cy <= B_MAX[:, 1] + 0.05)
+                & (cz >= B_MIN[:, 2] - 0.28) & (cz <= B_MAX[:, 2] + 0.28)
+                & (B_SZ_W[:, 1] >= 1.1)
+            )[0]
+            in_wall = False
+            for bi in whits.tolist():
+                lp_b = (pt0 - B_T[bi]) @ B_INVA[bi]
+                pad_b = 0.02 / np.maximum(B_AX[bi], 1e-4)
+                if np.all(lp_b >= B_L0[bi] - pad_b) and np.all(lp_b <= B_L1[bi] + pad_b):
+                    in_wall = True
+                    break
+            if in_wall and len(comp_pts) > 0:
+                best_p = min(comp_pts, key=lambda p: (p[0] - cx) ** 2 + (p[2] - cz) ** 2)
+                cx, cy, cz = float(best_p[0]), float(best_p[1]) - 0.16, float(best_p[2])
+
+            # 1b. Push wall-mounted sconces / lintel strips >= 0.26 m horizontally clear of adjacent vertical walls
+            pt1 = np.array([cx, cy, cz], dtype=np.float64)
+            for bi in whits.tolist():
+                if min(float(B_SZ_W[bi, 0]), float(B_SZ_W[bi, 2])) > 1.35:
+                    continue
+                ax_b = np.maximum(B_AX[bi], 1e-4)
+                lp_b = (pt1 - B_T[bi]) @ B_INVA[bi]
+                pad_chk = 0.24 / ax_b
+                if np.all(lp_b >= B_L0[bi] - pad_chk) and np.all(lp_b <= B_L1[bi] + pad_chk):
+                    dirs_w = B_A[bi] / ax_b[:, None]
+                    best_push = None
+                    best_dist = 1e9
+                    for ax_i in range(3):
+                        if abs(float(dirs_w[ax_i, 1])) > 0.35:
+                            continue
+                        d_lo = float((lp_b[ax_i] - B_L0[bi, ax_i]) * ax_b[ax_i])
+                        d_hi = float((B_L1[bi, ax_i] - lp_b[ax_i]) * ax_b[ax_i])
+                        if -0.24 <= d_lo <= 0.45 and abs(d_lo) < best_dist:
+                            best_dist = abs(d_lo)
+                            hdir = -dirs_w[ax_i].copy()
+                            hdir[1] = 0.0
+                            hn = float(np.linalg.norm(hdir))
+                            if hn > 1e-6:
+                                best_push = (hdir / hn) * (d_lo + 0.26)
+                        if -0.24 <= d_hi <= 0.45 and abs(d_hi) < best_dist:
+                            best_dist = abs(d_hi)
+                            hdir = dirs_w[ax_i].copy()
+                            hdir[1] = 0.0
+                            hn = float(np.linalg.norm(hdir))
+                            if hn > 1e-6:
+                                best_push = (hdir / hn) * (d_hi + 0.26)
+                    if best_push is not None:
+                        cand_xz = pt1 + best_push
+                        if not point_blocked(cand_xz, clearance=0.04)[0]:
+                            pt1 = cand_xz
+                            cx, cz = float(pt1[0]), float(pt1[2])
+
+        # Measure true floor/stage/landing elevation first so ceiling pushes never cross below the floor
+        cy_fixture = max((float(p[1]) for p in comp_pts), default=cy + 0.22)
+        floor_y = measure_local_floor_y(cx, cy_fixture, cz, min_drop=0.80)
+
+        # 2. Clear suspended curved/mesh ceiling baffles (e.g. Library ring chandelier mesh_obs)
+        if M_MIN.shape[0] > 0:
+            mc_hits = np.nonzero(
+                (cx >= M_MIN[:, 0] - 0.06) & (cx <= M_MAX[:, 0] + 0.06)
+                & (cz >= M_MIN[:, 2] - 0.06) & (cz <= M_MAX[:, 2] + 0.06)
+                & (M_MAX[:, 1] >= cy - 0.62) & (M_MIN[:, 1] <= cy + 0.22)
+                & (M_MIN[:, 1] >= max(1.80, floor_y + 1.15)) & ((M_MAX[:, 1] - M_MIN[:, 1]) <= 1.05)
+            )[0]
+            for mi_c in mc_hits.tolist():
+                cy = min(cy, float(M_MIN[mi_c, 1]) - 0.08)
+
+        # 3. Raycast straight down against OBBs covering (cx, cz) (plus +-0.38m cross for grandstand roof beams)
+        if B_MIN.shape[0] > 0:
+            probe_offs = ((0.0, 0.0), (0.38, 0.0), (-0.38, 0.0), (0.0, 0.38), (0.0, -0.38)) if zname == "Zone_TrackStand" else ((0.0, 0.0),)
+            cy_start = cy
+            for ox_off, oz_off in probe_offs:
+                qx, qz = cx + ox_off, cz + oz_off
+                col_hits = np.nonzero(
+                    (qx >= B_MIN[:, 0] - 0.05) & (qx <= B_MAX[:, 0] + 0.05)
+                    & (qz >= B_MIN[:, 2] - 0.05) & (qz <= B_MAX[:, 2] + 0.05)
+                    & (B_MIN[:, 1] <= cy_start + 0.25)
+                )[0]
+                if len(col_hits) == 0:
+                    continue
+                orig = np.array([qx, cy_start + 0.22, qz], dtype=np.float64)
+                invA = B_INVA[col_hits]
+                lo_orig = np.einsum("mj,mjl->ml", orig[None, :] - B_T[col_hits], invA)
+                lo_dir = -invA[:, 1, :]
+                inv_d = np.where(np.abs(lo_dir) > 1e-9, 1.0 / np.where(np.abs(lo_dir) > 1e-9, lo_dir, 1.0), 1e12)
+                t1 = (B_L0[col_hits] - lo_orig) * inv_d
+                t2 = (B_L1[col_hits] - lo_orig) * inv_d
+                tmin = np.minimum(t1, t2).max(axis=1)
+                tmax = np.maximum(t1, t2).min(axis=1)
+                ok_ray = (tmax >= np.maximum(tmin, 0.0)) & (tmax > 0.001)
+                max_slab = 1.25 if zname == "Zone_TrackStand" else 1.05
+                for local_idx in np.nonzero(ok_ray)[0].tolist():
+                    y_top = orig[1] - max(0.0, float(tmin[local_idx]))
+                    y_bot = orig[1] - float(tmax[local_idx])
+                    slab_h = y_top - y_bot
+                    # Never push below floor_y + 1.15 (protects stage-edge footlights from entering floor slabs)
+                    if y_top >= cy - 0.65 and y_bot >= max(1.55, floor_y + 1.15) and slab_h <= max_slab:
+                        cy = min(cy, y_bot - 0.08)
+            floor_y = measure_local_floor_y(cx, max(cy_fixture, cy + 0.20), cz, min_drop=0.80)
+        return cx, cy, cz, floor_y
+
+    total_light_inst = 0
+    extracted_count = 0
+    skipped_buried_solid = 0
+    skipped_unmapped = defaultdict(int)
+    by_zone: dict[str, list[tuple[float, float, float, bool, float, str]]] = defaultdict(list)
+    raw_outdoor_rt: dict[str, list[tuple[float, float, float, str]]] = defaultdict(list)
+
+    for ni, n in enumerate(nodes):
+        if n["chunkType"] != 1 or n["chunkIndex"] < 0 or n["materialIndex"] < 0:
+            continue
+        mname = materials[n["materialIndex"]]["name"]
+        if mname not in ("light", "light_corr", "light_outdoor", "教室 · 灯片与投影"):
+            continue
+        ch = expander.chunks[n["chunkIndex"]]
+        cnt = ch["instanceCount"]
+        if cnt == 0:
+            continue
+        total_light_inst += cnt
+
+        tn = top_ancestor_name(ni)
+        n_name = n["name"]
+        if tn in ("天际线", "校界"):
+            continue
+
+        start = ch["instanceOffset"]
+        prim_ids = expander.inst_u32[start : start + cnt, 46]
+        cols_u8 = np.ascontiguousarray(expander.inst_u32[start : start + cnt, 44]).view(np.uint8).reshape(cnt, 4)
+        wmat = flat16_to_mat4(n["worldMat"])
+        em_w = 0.75 if mname == "教室 · 灯片与投影" else 1.0
+
+        for pid in np.unique(prim_ids):
+            pid = int(pid)
+            pd = expander.prim_descs[pid]
+            pv_off, pv_cnt = pd["vertexOffset"], pd["vertexCount"]
+            if pv_cnt == 0:
+                continue
+            lp = expander.prim_verts[pv_off : pv_off + pv_cnt, 0:3]
+            lmin_p, lmax_p = lp.min(axis=0), lp.max(axis=0)
+            lspan = lmax_p - lmin_p
+            lmid = 0.5 * (lmin_p + lmax_p)
+            local_sel = np.nonzero(prim_ids == pid)[0]
+            g_ids = start + local_sel
+            m4 = expander.inst_f32[g_ids, 0:16].reshape(len(g_ids), 4, 4)
+            edge_w = np.einsum("nij,jk->nik", m4[:, :3, :3], wmat[:3, :3].T) * lspan[None, :, None]
+            alen = np.linalg.norm(edge_w, axis=2)
+            edge_xz_len = np.hypot(edge_w[:, :, 0], edge_w[:, :, 2])
+            sdims = np.sort(alen, axis=1)
+            true_area = sdims[:, 1] * sdims[:, 2]
+            ctr_l = np.einsum("j,njk->nk", lmid, m4[:, :3, :3]) + m4[:, 3, :3]
+            ctr_w = (ctr_l @ wmat[:3, :3].T) + wmat[:3, 3]
+
+            lp_n = np.einsum("vj,njk->nvk", lp, m4[:, :3, :3]) + m4[:, 3:4, :3]
+            wp = (lp_n @ wmat[:3, :3].T) + wmat[:3, 3]
+            bmin = wp.min(axis=1)
+            bmax = wp.max(axis=1)
+            dx = bmax[:, 0] - bmin[:, 0]
+            dy = bmax[:, 1] - bmin[:, 1]
+            dz = bmax[:, 2] - bmin[:, 2]
+            maj_xz = np.maximum(dx, dz)
+            min_xz = np.minimum(dx, dz)
+
+            c_rgb = cols_u8[local_sel, 0:3].astype(np.float64) / 255.0
+            cr, cg, cb = c_rgb[:, 0], c_rgb[:, 1], c_rgb[:, 2]
+            luma = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb
+            is_aud_high = ("四楼礼堂" in tn) & (bmin[:, 1] >= 20.0)
+            color_ok = (
+                (np.maximum(np.maximum(cr, cg), cb) >= 0.80)
+                & (luma >= 0.45)
+                & ~(cg > cr * 1.22)
+                & ~((cb > cr * 1.45) & ~is_aud_high)
+            )
+            if not np.any(color_ok):
+                continue
+
+            k_idx = np.nonzero(color_ok)[0]
+            for ki in k_idx.tolist():
+                y0, y1 = float(bmin[ki, 1]), float(bmax[ki, 1])
+                cx, cy, cz = float(ctr_w[ki, 0]), float(ctr_w[ki, 1]), float(ctr_w[ki, 2])
+                if not (-145.0 <= cx <= 195.0 and -155.0 <= cz <= 140.0):
+                    continue
+                env_cat, zname, rt_kind = classify_luminaire(tn, n_name, cx, cy, cz)
+                if rt_kind is not None and float(min_xz[ki]) >= 0.10 and float(dy[ki]) <= 0.65 and y0 >= 0.45:
+                    raw_outdoor_rt[rt_kind].append((cx, cy, cz, tn))
+                if zname is None:
+                    continue
+                shape_ok_i = ((float(min_xz[ki]) >= 0.13) and (float(maj_xz[ki]) >= 0.14)) or (
+                    (float(maj_xz[ki]) >= 0.45) and (float(min_xz[ki]) >= 0.024)
+                )
+                if not (shape_ok_i and float(dy[ki]) <= 0.48 and y0 >= 1.70):
+                    continue
+                if inside_deep_solid_mass(cx, cy, cz):
+                    skipped_buried_solid += 1
+                    continue
+                inst_corr = env_cat == "corridor"
+                span_maj = float(edge_xz_len[ki].max())
+                area_eff = max(float(true_area[ki]), 0.10) * em_w
+                # Subdivide long single-instance strip luminaires (>= 3.2 m) along their true 3D oriented major axis
+                if span_maj >= 3.2:
+                    n_sub = max(2, min(7, int(round(span_maj / 2.75))))
+                    sub_area = area_eff / float(n_sub)
+                    maj_axis_i = int(np.argmax(edge_xz_len[ki]))
+                    vec_maj = edge_w[ki, maj_axis_i]
+                    for si_sub in range(n_sub):
+                        u_off = (float(si_sub) + 0.5) / float(n_sub) - 0.5
+                        pt_sub = ctr_w[ki] + u_off * vec_maj
+                        sx_p, sy_p, sz_p = float(pt_sub[0]), float(pt_sub[1]), float(pt_sub[2])
+                        if inside_deep_solid_mass(sx_p, sy_p, sz_p):
+                            skipped_buried_solid += 1
+                            continue
+                        by_zone[zname].append((sx_p, sy_p, sz_p, inst_corr, sub_area, tn))
+                        extracted_count += 1
+                else:
+                    by_zone[zname].append((cx, cy, cz, inst_corr, area_eff, tn))
+                    extracted_count += 1
+
+    # Build 8 m 2D spatial grid of wall OBBs (height >= 1.8 m, permanent)
+    cell_sz = 8.0
+    walls: list[tuple[float, float, float, float, float, float, float, float]] = []
+    wall_grid: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for blk in campus_data.get("blocks", []):
+        if blk.get("disabled", False) or blk.get("movable", False):
+            continue
+        blo = float(blk.get("lo", 0.0))
+        bhi = float(blk.get("hi", 0.0))
+        if bhi - blo < 1.8:
+            continue
+        bx = float(blk.get("x", 0.0))
+        bz = float(blk.get("z", 0.0))
+        bw = float(blk.get("w", 0.0))
+        bd = float(blk.get("d", 0.0))
+        bc = float(blk.get("c", 1.0))
+        bs = float(blk.get("s", 0.0))
+        wid = len(walls)
+        walls.append((bx, bz, bw, bd, blo, bhi, bc, bs))
+        u = abs(bw * bc) + abs(bd * bs) + 0.05
+        v = abs(bd * bc) + abs(bw * bs) + 0.05
+        for gx in range(math.floor((bx - u) / cell_sz), math.floor((bx + u) / cell_sz) + 1):
+            for gz in range(math.floor((bz - v) / cell_sz), math.floor((bz + v) / cell_sz) + 1):
+                wall_grid[(gx, gz)].append(wid)
+
+    def seg_blocked(ax: float, ay: float, az: float, bx: float, by: float, bz: float) -> bool:
+        ym = min(ay, by) - 1.1
+        gx0 = math.floor(min(ax, bx) / cell_sz)
+        gx1 = math.floor(max(ax, bx) / cell_sz)
+        gz0 = math.floor(min(az, bz) / cell_sz)
+        gz1 = math.floor(max(az, bz) / cell_sz)
+        seen: set[int] = set()
+        for gx in range(gx0, gx1 + 1):
+            for gz in range(gz0, gz1 + 1):
+                bucket = wall_grid.get((gx, gz))
+                if not bucket:
+                    continue
+                for wid in bucket:
+                    if wid in seen:
+                        continue
+                    seen.add(wid)
+                    cx, cz, hw, hd, blo, bhi, c, s = walls[wid]
+                    if ym < blo or ym > bhi:
+                        continue
+                    adx, adz = ax - cx, az - cz
+                    bdx, bdz = bx - cx, bz - cz
+                    p0x, p0z = adx * c - adz * s, adx * s + adz * c
+                    p1x, p1z = bdx * c - bdz * s, bdx * s + bdz * c
+                    t0, t1 = 0.0, 1.0
+                    hit = True
+                    for p0, p1, half in ((p0x, p1x, hw), (p0z, p1z, hd)):
+                        dv = p1 - p0
+                        if abs(dv) < 1e-8:
+                            if p0 < -half or p0 > half:
+                                hit = False
+                                break
+                        else:
+                            ta = (-half - p0) / dv
+                            tb = (half - p0) / dv
+                            if ta > tb:
+                                ta, tb = tb, ta
+                            if ta > t0:
+                                t0 = ta
+                            if tb < t1:
+                                t1 = tb
+                            if t0 > t1:
+                                hit = False
+                                break
+                    if hit and t1 > 0.02 and t0 < 0.98:
+                        return True
+        return False
+
+    def split_balanced(
+        pts: list[tuple[float, float, float, bool, float, str]],
+        max_span: float,
+        target_span: float,
+        out_clusters: list,
+    ):
+        if len(pts) <= 1:
+            out_clusters.append(pts)
+            return
+        xs = [p[0] for p in pts]
+        zs = [p[2] for p in pts]
+        sx = max(xs) - min(xs)
+        sz = max(zs) - min(zs)
+        if max(sx, sz) <= max_span:
+            out_clusters.append(pts)
+            return
+        axis = 0 if sx >= sz else 2
+        span = sx if sx >= sz else sz
+        k = min(len(pts), max(2, math.ceil(span / target_span)))
+        pts_sorted = sorted(pts, key=lambda p: p[axis])
+        lo = pts_sorted[0][axis]
+        step = (span + 1e-4) / k
+        bins: list[list[tuple[float, float, float, bool, float, str]]] = [[] for _ in range(k)]
+        for p in pts_sorted:
+            bins[min(k - 1, int((p[axis] - lo) / step))].append(p)
+        for b in bins:
+            if not b:
+                continue
+            if len(b) == len(pts):
+                mid = len(b) // 2
+                split_balanced(b[:mid], max_span, target_span, out_clusters)
+                split_balanced(b[mid:], max_span, target_span, out_clusters)
+            else:
+                split_balanced(b, max_span, target_span, out_clusters)
+
+    # Deterministic 20:15 evening-study dark classroom/lab boxes (<= 32; strictly interior ceilings only).
+    # Preserves all featured viewpoints (东203/东503/东505/西505/西605/化学·窗边·生物实验室/进德2F&5F).
+    night_off_boxes = _build_night_off_boxes()
+
+    def in_night_off_box(px: float, py: float, pz: float) -> bool:
+        for bx0, by0, bz0, bx1, by1, bz1 in night_off_boxes:
+            if bx0 <= px <= bx1 and by0 <= py <= by1 and bz0 <= pz <= bz1:
+                return True
+        return False
+
+    out_lights = []
+    light_floor_ys: list[float] = []
+    zone_counts: dict[str, int] = {}
+    night_off_light_count = 0
+    spot_stats = Counter()
+    spot_stats["dropped_inside_solid"] = skipped_buried_solid
+    clustered_total = 0
+
+    def resolve_final_spotlight(
+        cx: float, cy: float, cz: float, floor_y: float, comp_pts: list, is_corr_b: bool
+    ) -> tuple[float, float, float, float] | None:
+        pt = np.array([cx, cy, cz], dtype=np.float64)
+        blk, cands, hit_min_xz, hit_y = point_blocked(pt, clearance=0.055)
+        if not blk:
+            spot_stats["ok"] += 1
+            return cx, cy, cz, floor_y
+        orig_dark = (not is_corr_b) and in_night_off_box(cx, cy, cz)
+        max_comp_y = max((float(p[1]) for p in comp_pts), default=cy + 0.22)
+        cand_list = list(cands)
+        for dy_s in (-0.12, -0.24, -0.38, 0.10):
+            cand_list.append(np.array([cx, cy + dy_s, cz], dtype=np.float64))
+        for p_c in comp_pts[:6]:
+            px_c, py_c, pz_c = float(p_c[0]), float(p_c[1]), float(p_c[2])
+            for ox_s, oy_s, oz_s in (
+                (0.0, -0.14, 0.0), (0.0, -0.28, 0.0),
+                (0.24, -0.16, 0.0), (-0.24, -0.16, 0.0),
+                (0.0, -0.16, 0.24), (0.0, -0.16, -0.24),
+            ):
+                cand_list.append(np.array([px_c + ox_s, py_c + oy_s, pz_c + oz_s], dtype=np.float64))
+        for c_pt in cand_list:
+            tx, ty, tz = float(c_pt[0]), float(c_pt[1]), float(c_pt[2])
+            if abs(ty - cy) > 1.25 or ty > max(cy + 0.28, max_comp_y - 0.03):
+                continue
+            cand_fl = measure_local_floor_y(tx, max(max_comp_y, ty + 0.15), tz, min_drop=0.45)
+            if ty < cand_fl + 0.48:
+                continue
+            if ((not is_corr_b) and in_night_off_box(tx, ty, tz)) != orig_dark:
+                continue
+            seg_y = max(min(cy, ty), floor_y + 1.15)
+            if math.hypot(tx - cx, tz - cz) >= 0.15 and seg_blocked(cx, seg_y, cz, tx, seg_y, tz):
+                continue
+            if not point_blocked(c_pt, clearance=0.058)[0]:
+                spot_stats["relocated"] += 1
+                return tx, ty, tz, cand_fl
+        if hit_min_xz >= 2.8 and hit_y >= 1.8:
+            spot_stats["dropped_inside_solid"] += 1
+            return None
+        raise AssertionError(
+            f"Unable to find valid room clearance for SpotLight3D at ({cx:.3f}, {cy:.3f}, {cz:.3f}) "
+            f"(blocker min_xz={hit_min_xz:.2f}m, h={hit_y:.2f}m)"
+        )
+
+    for zname in sorted(by_zone.keys()):
+        is_gym_arena = zname in gym_arena_zones
+        is_hall_tall = zname in hall_tall_zones
+        is_tall = is_gym_arena or is_hall_tall
+        is_wing_upper = zname.startswith(("Zone_EastWing_", "Zone_WestWing_")) and not zname.endswith("_F1")
+        is_stilt_f1 = zname in ("Zone_EastWing_F1", "Zone_WestWing_F1", "Zone_Jinde_F1", "Zone_Gewu_F1")
+
+        buckets: dict[int, list[tuple[float, float, float, bool, float, str]]] = defaultdict(list)
+        for item in by_zone[zname]:
+            if item[3]:
+                # Split East/West wing outer main corridor (|x|<35.1) from classroom door approaches (|x|>=35.1)
+                bkey = (1 if abs(item[0]) < 35.1 else 2) if is_wing_upper else 1
+            else:
+                bkey = 0
+            buckets[bkey].append(item)
+
+        z_total = 0
+        for bkey, pts in buckets.items():
+            is_corr_bucket = bkey in (1, 2)
+            is_wing_split_corr = is_wing_upper and is_corr_bucket
+            is_hi_zone = zname.startswith(("Zone_Jinde_", "Zone_Gewu_"))
+            is_dorm_room = zname.startswith(("Zone_DormN_", "Zone_DormS_")) and not is_corr_bucket
+            if is_gym_arena:
+                # Keep distinct ceiling tiers separate (dy_tol=1.15) and distribute ~6m clusters across large arenas
+                dy_tol, link_r, max_span, tgt_span = 1.15, 6.2, 6.8, 5.8
+            elif zname in ("Zone_EastLecture", "Zone_WestLecture"):
+                # Never merge upper ceiling (8.0m), stage soffit (5.86m), under-gallery (4.75m), and south arcade (3.67m)
+                dy_tol, link_r, max_span, tgt_span = 0.95, 4.3, 4.8, 3.9
+            elif is_hall_tall:
+                dy_tol, link_r, max_span, tgt_span = 1.10, 5.8, 6.4, 5.2
+            elif zname in ("Zone_Gym_Ring4F", "Zone_Gym_FoyerStair", "Zone_TrackStand", "Zone_LibGrandSteps", "Zone_AirVolley"):
+                dy_tol, link_r, max_span, tgt_span = 1.10, 5.0, 5.6, 4.6
+            elif is_dorm_room:
+                # Keep walkable 1F West-end sample dorm room fine-grained; group upper standard bays cleanly
+                if zname == "Zone_DormN_F1":
+                    dy_tol, link_r, max_span, tgt_span = 1.0, 4.6, 4.8, 4.0
+                else:
+                    dy_tol, link_r, max_span, tgt_span = 1.0, 6.8, 8.8, 7.6
+            elif is_wing_split_corr:
+                dy_tol, link_r, max_span, tgt_span = 1.2, 2.6, 3.2, 2.8
+            elif is_hi_zone:
+                dy_tol, link_r, max_span, tgt_span = 1.2, 4.0, 3.6, 3.0
+            elif is_corr_bucket:
+                dy_tol, link_r, max_span, tgt_span = 1.2, 4.2, 4.8, 4.0
+            else:
+                dy_tol, link_r, max_span, tgt_span = 1.1, 4.4, 4.6, 3.8
+
+            n_pts = len(pts)
+            visited = [False] * n_pts
+            comps: list[list[tuple[float, float, float, bool, float, str]]] = []
+            link_r2 = link_r * link_r
+            for i in range(n_pts):
+                if visited[i]:
+                    continue
+                visited[i] = True
+                queue = [i]
+                comp = []
+                while queue:
+                    u = queue.pop()
+                    ux, uy, uz, _, _, _ = pts[u]
+                    comp.append(pts[u])
+                    for v in range(n_pts):
+                        if visited[v]:
+                            continue
+                        vx, vy, vz, _, _, _ = pts[v]
+                        if abs(uy - vy) > dy_tol:
+                            continue
+                        if (ux - vx) * (ux - vx) + (uz - vz) * (uz - vz) > link_r2:
+                            continue
+                        if seg_blocked(ux, uy, uz, vx, vy, vz):
+                            continue
+                        visited[v] = True
+                        queue.append(v)
+                split_balanced(comp, max_span, tgt_span, comps)
+
+            cinfo = []
+            for comp in comps:
+                clustered_total += 1
+                xs = [p[0] for p in comp]
+                ys = sorted(p[1] for p in comp)
+                zs = [p[2] for p in comp]
+                n = len(comp)
+                cx_raw = sum(xs) / n
+                cy_raw = ys[n // 2] - 0.22 if (n % 2 == 1) else 0.5 * (ys[n // 2 - 1] + ys[n // 2]) - 0.22
+                cz_raw = sum(zs) / n
+                cx, cy, cz, floor_y = sanitize_spotlight_and_floor(cx_raw, cy_raw, cz_raw, comp, zname)
+                resolved = resolve_final_spotlight(cx, cy, cz, floor_y, comp, is_corr_bucket)
+                if resolved is None:
+                    continue
+                cx, cy, cz, floor_y = resolved
+                span_x = max(xs) - min(xs)
+                span_z = max(zs) - min(zs)
+                area_sum = sum(p[4] for p in comp)
+                is_stair_conn = any(("楼梯" in p[5] or "连接厅" in p[5]) for p in comp)
+                is_jujing_outdoor = (zname == "Zone_Jujing") and any("内院" in p[5] for p in comp)
+                cinfo.append((cx, cy, cz, floor_y, max(span_x, span_z), min(span_x, span_z), area_sum, n, is_stair_conn, is_jujing_outdoor))
+
+            for idx, (cx, cy, cz, floor_y, major_span, _minor_span, area_sum, n_comp, is_stair_conn, is_jujing_outdoor) in enumerate(cinfo):
+                sa = 0.42
+                local_h = max(1.6, cy - floor_y)
+                is_open_pole = (zname in ("Zone_AirVolley", "Zone_EastGallery")) or is_jujing_outdoor
+                is_true_tall = local_h >= 4.4 or zname in ("Zone_EastLecture", "Zone_WestLecture", "Zone_TrackStand", "Zone_AirVolley")
+
+                # Per-zone Godot spot_angle HALF-angle (strictly < 90 deg) & calibrated range
+                if zname == "Zone_Library":
+                    angle, rng = 70.0, max(10.5, local_h * 2.1)
+                elif zname == "Zone_Canteen":
+                    angle, rng = 66.0, max(9.0, local_h * 2.1)
+                elif zname in ("Zone_EastLecture", "Zone_WestLecture"):
+                    if is_corr_bucket:
+                        angle, rng = 62.0, 7.2
+                    elif cy < 5.0:
+                        angle, rng = 64.0, 7.2
+                    else:
+                        angle, rng = 64.0, max(12.0, local_h * 2.15)
+                elif zname == "Zone_Auditorium":
+                    angle, rng = (60.0, max(22.5, local_h * 2.0)) if local_h >= 6.0 else (66.0, max(9.5, local_h * 2.2))
+                elif zname == "Zone_Gym_Court":
+                    angle, rng = (62.0, max(18.5, local_h * 2.0)) if local_h >= 5.5 else (66.0, 9.5)
+                elif zname in ("Zone_Gym_Ring4F", "Zone_Gym_FoyerStair"):
+                    angle, rng = 65.0, max(9.0, local_h * 2.15)
+                elif zname == "Zone_TrackStand":
+                    angle, rng = 64.0, max(11.5, local_h * 2.0)
+                elif zname == "Zone_AirVolley":
+                    angle, rng = 68.0, 15.5
+                elif zname == "Zone_LibGrandSteps":
+                    angle, rng = 64.0, 8.8
+                elif zname == "Zone_EastGallery":
+                    angle, rng = 64.0, 5.6
+                elif zname in ("Zone_JindePorch", "Zone_GewuPorch", "Zone_HonorWall"):
+                    angle, rng = 62.0, max(7.2, local_h * 2.0)
+                elif zname == "Zone_Jujing":
+                    angle, rng = (68.0, 9.5) if is_jujing_outdoor else (62.0, 6.5)
+                elif zname.startswith("Zone_HFI_"):
+                    angle, rng = (64.0, max(11.8, local_h * 2.15)) if local_h >= 4.2 else ((60.0, 6.8) if is_corr_bucket else (60.0, 6.6))
+                elif zname.startswith("Zone_Dezheng_"):
+                    angle, rng = (62.0, 7.2) if not is_corr_bucket else (60.0, 6.8)
+                elif zname in ("Zone_Jinde_F1", "Zone_EastWing_F1", "Zone_WestWing_F1"):
+                    angle, rng = 58.0, 6.5
+                elif zname.startswith("Zone_Jinde_"):
+                    if is_corr_bucket:
+                        angle, rng = 60.0, 6.8
+                    elif abs(cx) >= 12.0:
+                        angle, rng = 56.0, 6.0
+                    else:
+                        angle, rng = 58.0, 6.0
+                elif zname.startswith(("Zone_EastWing_", "Zone_WestWing_")):
+                    if is_corr_bucket:
+                        angle, rng = (60.0, 6.5) if is_stair_conn else (62.0, 6.8)
+                    else:
+                        angle, rng = 64.0, 6.8
+                elif zname.startswith("Zone_Gewu_"):
+                    angle, rng = (60.0, 6.5) if is_corr_bucket else (58.0, 6.3)
+                elif zname.startswith(("Zone_DormN_", "Zone_DormS_")):
+                    angle, rng = 58.0, 6.0
+                else:
+                    angle, rng = (60.0, 6.5) if is_corr_bucket else (58.0, max(6.3, local_h * 2.0))
+
+                assert 0.0 < angle < 90.0, f"Invalid spot_angle half-angle {angle} in {zname}"
+
+                # Physical height compensation for high-ceiling halls (>4.0m above floor) where d^(-0.95) attenuates direct light
+                h_comp = min(2.35, (local_h / 3.25) ** 0.76) if local_h > 3.9 else 1.0
+                if is_gym_arena and local_h >= 5.5:
+                    base_e = min(2.60, (1.02 + 0.09 * min(area_sum, 8.0)) * h_comp)
+                elif is_tall or local_h > 3.9:
+                    base_e = min(1.95, (0.86 + 0.06 * min(area_sum, 10.0)) * h_comp)
+                elif is_corr_bucket:
+                    base_e = min(1.15, 0.72 + 0.10 * min(area_sum, 3.0))
+                else:
+                    base_e = min(1.18, 0.70 + 0.08 * min(area_sum, 4.5))
+
+                if zname in outdoor_night_only_zones or is_jujing_outdoor:
+                    de = 0.0
+                elif zname in canopy_porch_zones:
+                    de = base_e * 0.18
+                elif is_stilt_f1:
+                    de = base_e * 0.28
+                elif is_wing_split_corr:
+                    de = base_e * 0.28
+                elif is_stair_conn:
+                    de = base_e * 0.40
+                elif is_corr_bucket:
+                    de = base_e * 0.35
+                elif is_gym_arena:
+                    de = base_e * 0.56
+                elif is_tall:
+                    de = base_e * 0.48
+                else:
+                    de = base_e * 0.55
+
+                in_dark_box = (not is_corr_bucket) and in_night_off_box(cx, cy, cz)
+
+                if is_stilt_f1:
+                    ne = base_e * 0.65
+                elif is_wing_split_corr:
+                    ne = base_e * 0.56
+                elif is_corr_bucket:
+                    ne = base_e * 0.76
+                elif in_dark_box:
+                    ne = 0.0
+                    night_off_light_count += 1
+                elif zname == "Zone_AirVolley":
+                    ne = 1.48
+                elif is_dorm_room and not (zname == "Zone_DormN_F1" and cx <= 119.0):
+                    ne = base_e * 0.80
+                else:
+                    rx, ry, rz = round(cx / 9.0), round(cy / 4.0), round(cz / 9.0)
+                    hv = abs(math.sin(rx * 12.9898 + ry * 78.233 + rz * 37.719) * 43758.5453) % 1.0
+                    ne = base_e * (0.92 + 0.16 * hv)
+
+                ld_entry = {
+                    "z": zname,
+                    "p": [round(cx, 3), round(cy, 3), round(cz, 3)],
+                    "ne": round(ne, 3),
+                    "de": round(de, 3),
+                    "r": round(rng, 3),
+                    "a": round(angle, 1),
+                    "sa": round(sa, 3),
+                    "t": 1 if is_true_tall else 0,
+                    "c": 1 if (is_corr_bucket or is_stilt_f1) else 0,
+                }
+                if is_open_pole:
+                    ld_entry["o"] = 1
+                out_lights.append(ld_entry)
+                light_floor_ys.append(floor_y)
+                z_total += 1
+        zone_counts[zname] = z_total
+
+    spot_remaining_blocked = sum(
+        1 for l in out_lights if point_blocked(np.array(l["p"], dtype=np.float64), clearance=0.05)[0]
+    )
+    log(
+        f"Spotlight clearance: extracted={extracted_count}, clustered={clustered_total}, "
+        f"ok={spot_stats['ok']}, relocated={spot_stats['relocated']}, "
+        f"dropped_inside_solid={spot_stats['dropped_inside_solid']}, "
+        f"remaining_blocked={spot_remaining_blocked}/{len(out_lights)}"
+    )
+    assert spot_remaining_blocked == 0, f"{spot_remaining_blocked} SpotLight3Ds remain inside/touching solid geometry!"
+
+    # Build deduplicated room-scale LightmapProbes (interior clusters + outdoor courtyards/roads/boundaries)
+    probes: list[list[float]] = []
+    probe_stats = Counter()
+
+    def sanitize_probe(
+        px: float,
+        py: float,
+        pz: float,
+        max_y: float | None = None,
+        extra_fallbacks: list[tuple[float, float, float]] | None = None,
+        drop_large_xz_m: float | None = None,
+    ) -> np.ndarray | None:
+        pt = np.array([px, py, pz], dtype=np.float64)
+        blk, cands, hit_xz, hit_y = point_blocked(pt, clearance=0.08)
+        if not blk:
+            probe_stats["ok"] += 1
+            return pt
+        if drop_large_xz_m is not None and hit_xz > drop_large_xz_m and hit_y >= 1.5:
+            probe_stats["dropped_deep_solid"] += 1
+            return None
+        cur_cands = list(cands)
+        if extra_fallbacks:
+            cur_cands.extend(np.array(fb, dtype=np.float64) for fb in extra_fallbacks)
+        cur_pt = pt
+        for _step in range(3):
+            for c_pt in cur_cands:
+                if c_pt[1] < -0.45:
+                    continue
+                if max_y is not None and c_pt[1] > max_y:
+                    continue
+                b2, _, _, _ = point_blocked(c_pt, clearance=0.10)
+                if not b2:
+                    probe_stats["relocated"] += 1
+                    return c_pt
+            if not cur_cands:
+                break
+            nxt = cur_cands[0]
+            if nxt[1] < -0.45 or (max_y is not None and nxt[1] > max_y):
+                break
+            cur_pt = nxt
+            b_nxt, cur_cands, _, _ = point_blocked(cur_pt, clearance=0.10)
+            if not b_nxt:
+                probe_stats["relocated"] += 1
+                return cur_pt
+        probe_stats["dropped_deep_solid"] += 1
+        return None
+
+    def add_probe(
+        px: float,
+        py: float,
+        pz: float,
+        min_xz: float = 4.2,
+        min_y: float = 2.4,
+        max_y: float | None = None,
+        extra_fallbacks: list[tuple[float, float, float]] | None = None,
+        drop_large_xz_m: float | None = None,
+        respect_walls: bool = False,
+    ) -> None:
+        clean = sanitize_probe(px, py, pz, max_y=max_y, extra_fallbacks=extra_fallbacks, drop_large_xz_m=drop_large_xz_m)
+        if clean is None:
+            return
+        cx_p, cy_p, cz_p = float(clean[0]), float(clean[1]), float(clean[2])
+        for ox, oy, oz in probes:
+            if abs(cy_p - oy) < min_y and math.hypot(cx_p - ox, cz_p - oz) < min_xz:
+                if respect_walls and math.hypot(cx_p - ox, cz_p - oz) >= 1.25 and seg_blocked(cx_p, cy_p + 1.1, cz_p, ox, oy + 1.1, oz):
+                    continue
+                return
+        probes.append([round(cx_p, 2), round(cy_p, 2), round(cz_p, 2)])
+
+    # Explicit anchor probe in walkable 1F West-end Dorm Sample Room ("宿舍样间")
+    add_probe(108.55, 1.50, -32.80, min_xz=3.2, min_y=2.0, max_y=2.65, respect_walls=True)
+
+    for li_p, l in enumerate(out_lights):
+        lp = l["p"]
+        fl_y = light_floor_ys[li_p]
+        span_h = max(1.2, lp[1] - fl_y)
+        # Anchor primary probe 1.45 m above the actual floor/tier/seating deck directly beneath this light
+        py = min(lp[1] - 0.45, max(0.75, fl_y + 1.45)) if span_h >= 2.1 else max(0.75, 0.5 * (fl_y + lp[1]))
+        fb_list = [
+            (lp[0], min(lp[1] - 0.45, py + 0.55), lp[2]),
+            (lp[0] + 1.4, py, lp[2]),
+            (lp[0] - 1.4, py, lp[2]),
+            (lp[0], py, lp[2] + 1.4),
+            (lp[0], py, lp[2] - 1.4),
+        ]
+        p_min_xz = 4.2 if l["z"] not in ("Zone_DormN_F1", "Zone_EastLecture", "Zone_WestLecture") else 3.6
+        add_probe(lp[0], py, lp[2], min_xz=p_min_xz, min_y=2.2, max_y=lp[1] - 0.30, extra_fallbacks=fb_list, respect_walls=True)
+        # For high-bay arenas/auditoriums (>= 7.5 m tall), also place a mid-height probe layer for hoops/posters/curtains
+        if span_h >= 7.5:
+            py_mid = min(lp[1] - 1.5, fl_y + 5.0)
+            add_probe(lp[0], py_mid, lp[2], min_xz=6.8, min_y=2.8, max_y=lp[1] - 0.80, respect_walls=True)
+
+    def add_jittered_probe(idx: int, px: float, py: float, pz: float, min_xz: float, min_y: float) -> None:
+        jx = ((idx * 37) % 11 - 5) * 0.013
+        jy = ((idx * 53) % 9 - 4) * 0.011
+        jz = ((idx * 29) % 13 - 6) * 0.013
+        add_probe(px + jx, py + jy, pz + jz, min_xz=min_xz, min_y=min_y)
+
+    # Pond open underwater layer (prevents flat Delaunay links to bright indoor 1F probes)
+    for idx, (ox, oy, oz) in enumerate((
+        (0.0, -0.35, 0.0), (5.5, -0.35, 0.0), (-5.5, -0.35, 0.0),
+        (0.0, -0.35, 5.5), (0.0, -0.35, -5.5),
+        (11.2, -0.35, 6.5), (-11.2, -0.35, 6.5), (11.2, -0.35, -6.5), (-11.2, -0.35, -6.5),
+        (6.5, -0.35, 11.2), (-6.5, -0.35, 11.2), (6.5, -0.35, -11.2), (-6.5, -0.35, -11.2),
+    )):
+        add_jittered_probe(idx, ox, oy, oz, min_xz=4.5, min_y=0.55)
+    # Pond rim / lily / orb / courtyard ground layer
+    for idx, (ox, oy, oz) in enumerate((
+        (0.0, 0.55, 0.0), (9.5, 0.55, 0.0), (-9.5, 0.55, 0.0),
+        (7.5, 0.55, 7.5), (-7.5, 0.55, 7.5), (7.5, 0.55, -7.5), (-7.5, 0.55, -7.5),
+        (11.2, 0.55, 6.5), (-11.2, 0.55, 6.5), (11.2, 0.55, -6.5), (-11.2, 0.55, -6.5),
+        (6.5, 0.55, 11.2), (-6.5, 0.55, 11.2), (6.5, 0.55, -11.2), (-6.5, 0.55, -11.2),
+        (17.5, 0.55, 0.0), (-17.5, 0.55, 0.0), (0.0, 0.55, 17.5), (0.0, 0.55, -17.5),
+        (17.5, 0.55, 15.0), (-17.5, 0.55, 15.0), (17.5, 0.55, -15.0), (-17.5, 0.55, -15.0),
+    ), start=100):
+        add_jittered_probe(idx, ox, oy, oz, min_xz=4.5, min_y=0.55)
+    # 12 Juqing Garden stone-orb ring air probes + bridge ramp & under-bridge probes
+    for k in range(12):
+        ang = math.radians(15.0 + 30.0 * k)
+        add_jittered_probe(400 + k, 14.55 * math.cos(ang), 1.25, 14.55 * math.sin(ang), min_xz=3.2, min_y=0.55)
+    for idx, (ox, oy, oz) in enumerate((
+        (0.0, 1.45, 11.5), (0.0, 1.45, -11.5),
+        (2.6, 0.60, 0.0), (-2.6, 0.60, 0.0),
+        (0.0, 0.60, 4.0), (0.0, 0.60, -4.0),
+    ), start=420):
+        add_jittered_probe(idx, ox, oy, oz, min_xz=3.0, min_y=0.55)
+    # Pond bridge / eye level
+    for idx, (ox, oy, oz) in enumerate((
+        (0.0, 2.20, 0.0), (0.0, 1.85, 9.0), (0.0, 1.85, -9.0),
+        (11.0, 1.90, 0.0), (-11.0, 1.90, 0.0),
+        (17.0, 1.90, 17.0), (-17.0, 1.90, 17.0), (17.0, 1.90, -17.0), (-17.0, 1.90, -17.0),
+        (18.0, 1.90, 0.0), (-18.0, 1.90, 0.0), (0.0, 1.90, 18.0), (0.0, 1.90, -18.0),
+    ), start=200):
+        add_jittered_probe(idx, ox, oy, oz, min_xz=5.5, min_y=0.8)
+    # Jinde cloud-pattern water feature & porch transition
+    for idx, (ox, oy, oz) in enumerate((
+        (0.0, 0.85, 58.5), (5.5, 0.85, 58.5), (-5.5, 0.85, 58.5),
+        (5.5, 0.85, 62.5), (-5.5, 0.85, 62.5), (0.0, 0.85, 63.8),
+        (4.8, 1.80, 53.5), (-4.8, 1.80, 53.5),
+    ), start=450):
+        add_jittered_probe(idx, ox, oy, oz, min_xz=3.4, min_y=0.75)
+    # Canteen outdoor dining plaza
+    idx_c = 470
+    for ox in (123.0, 131.0, 139.0):
+        for oz in (-46.2, -41.2):
+            add_jittered_probe(idx_c, ox, 1.45, oz, min_xz=3.8, min_y=0.8)
+            idx_c += 1
+    # Alumni Garden & HFI West Gate boundary
+    idx_a = 490
+    for ox in (68.0, 78.0, 88.0, 93.2):
+        for oz in (22.5, 30.0, 38.0, 45.0):
+            add_jittered_probe(idx_a, ox, 1.45, oz, min_xz=4.2, min_y=0.8)
+            idx_a += 1
+    add_jittered_probe(520, 96.5, 1.60, 26.0, min_xz=4.2, min_y=0.8)
+    add_jittered_probe(521, 96.5, 1.60, 34.0, min_xz=4.2, min_y=0.8)
+    # Library West exterior / grand steps
+    idx_l = 530
+    for ox in (-118.5, -114.8):
+        for oz in (6.0, 15.0, 24.0):
+            for oy in (1.80, 5.20):
+                add_jittered_probe(idx_l, ox, oy, oz, min_xz=3.5, min_y=2.0)
+                idx_l += 1
+    # Teaching wings courtyard inner facade apron & Gym mid-air tiers
+    idx_w = 550
+    for ox in (-22.5, 22.5):
+        for oz in (-16.0, 0.0, 16.0):
+            for oy in (1.60, 6.00, 10.10, 14.20):
+                add_jittered_probe(idx_w, ox, oy, oz, min_xz=4.5, min_y=2.4)
+                idx_w += 1
+    for ox, oy, oz in (
+        (-88.0, 6.2, -42.0), (-76.0, 6.2, -42.0),
+        (-88.0, 18.0, -36.0), (-76.0, 18.0, -36.0),
+    ):
+        add_probe(ox, oy, oz, min_xz=5.0, min_y=3.0)
+    # Main open plazas & roads ground layer
+    for idx, (ox, oy, oz) in enumerate((
+        (0.0, 0.50, 26.0), (0.0, 0.50, -26.0), (0.0, 0.50, 62.0), (0.0, 0.50, 79.8),
+        (0.0, 0.50, -36.0), (51.4, 0.50, 0.0), (-51.4, 0.50, 0.0), (75.0, 0.50, 34.0),
+        (5.0, 0.50, -108.0), (24.0, 0.50, 72.0), (-24.0, 0.50, 72.0),
+        (30.0, 0.50, -108.0), (-30.0, 0.50, -108.0),
+    ), start=300):
+        add_jittered_probe(idx, ox, oy, oz, min_xz=5.0, min_y=0.8)
+
+    for ox in range(-120, 181, 24):
+        for oz in range(-132, 109, 24):
+            add_probe(float(ox), 1.8, float(oz), min_xz=16.0, min_y=4.0, drop_large_xz_m=8.0)
+    for ox, oy, oz in (
+        (0.0, 2.0, 62.0), (0.0, 2.0, 79.8), (0.0, 2.0, -36.0),
+        (51.4, 2.0, 0.0), (-51.4, 2.0, 0.0), (75.0, 2.0, 34.0), (5.0, 2.5, -108.0),
+    ):
+        add_probe(ox, oy, oz, min_xz=6.0, min_y=3.0)
+
+    still_blocked = sum(1 for pr in probes if point_blocked(np.array(pr, dtype=np.float64), clearance=0.075)[0])
+    log(
+        f"Probe clearance: ok={probe_stats['ok']}, relocated={probe_stats['relocated']}, "
+        f"dropped={probe_stats['dropped_deep_solid']}, remaining_blocked={still_blocked}/{len(probes)} "
+        f"(obstacles: {B_MIN.shape[0]} OBBs, {len(mesh_obs)} meshes)"
+    )
+    assert still_blocked == 0, f"{still_blocked} probes remain inside/touching solid geometry!"
+
+    # Auto-build unified runtime outdoor_lamps list from physical outdoor lamp heads + explicit diffuse-only fills
+    outdoor_lamps: list[dict] = []
+    for rt_k in ("bollard", "street", "floodlight", "canopy"):
+        pts_rt = sorted(raw_outdoor_rt.get(rt_k, []), key=lambda x: (round(x[0], 2), round(x[2], 2), round(x[1], 2)))
+        if not pts_rt:
+            continue
+        merge_r = 2.8 if rt_k in ("street", "floodlight") else 0.45
+        used_rt = [False] * len(pts_rt)
+        for i_rt in range(len(pts_rt)):
+            if used_rt[i_rt]:
+                continue
+            used_rt[i_rt] = True
+            grp = []
+            q_rt = [i_rt]
+            while q_rt:
+                u_rt = q_rt.pop()
+                grp.append(pts_rt[u_rt])
+                for j_rt in range(len(pts_rt)):
+                    if not used_rt[j_rt] and math.hypot(pts_rt[j_rt][0] - pts_rt[u_rt][0], pts_rt[j_rt][2] - pts_rt[u_rt][2]) <= merge_r:
+                        used_rt[j_rt] = True
+                        q_rt.append(j_rt)
+            gx = sum(p[0] for p in grp) / len(grp)
+            # For multi-head chandelier poles (Alumni Garden), anchor Y to top central globe so dist to physical head = 0.00m
+            gy = max(p[1] for p in grp) if (rt_k == "street" and len(grp) >= 4) else (sum(p[1] for p in grp) / len(grp))
+            gz = sum(p[2] for p in grp) / len(grp)
+            tn0 = grp[0][3]
+            if rt_k == "bollard":
+                is_jq_inner = ("聚清园" in tn0) and abs(gx) < 10.0 and abs(gz) > 15.0
+                e_rt = 0.44 if is_jq_inner else 0.36
+                r_rt = 8.2 if is_jq_inner else (6.2 if "聚清园" in tn0 else 6.0)
+                sp_rt = 0.24
+            elif rt_k == "floodlight":
+                # Air Volleyball court floor is baked in LightmapGI; corner poles supply gentle dynamic fill + specular + corner halos
+                e_rt, r_rt, sp_rt = 0.68, 19.5, 0.38
+            elif rt_k == "canopy":
+                if gz > 95.0:  # South Gate Archway physical center downlight
+                    e_rt, r_rt, sp_rt = 1.85, 20.0, 0.35
+                else:  # Library West Grand Steps outer eave physical downlight
+                    e_rt, r_rt, sp_rt = 1.15, 18.0, 0.32
+            else:  # street / courtyard pole
+                if "聚菁" in tn0:
+                    e_rt, r_rt, sp_rt = 1.15, 14.0, 0.35
+                elif "校友园" in tn0:
+                    e_rt, r_rt, sp_rt = 1.55, 22.0, 0.40
+                elif "校门" in tn0:
+                    e_rt, r_rt, sp_rt = 1.65, 22.0, 0.40
+                else:
+                    is_key_road = abs(gx) > 45.0 and round(gz) in (-15, 27, 41) and gx < 0.0
+                    e_rt = 1.80 if is_key_road else 1.75
+                    r_rt = 24.0 if is_key_road else 22.0
+                    sp_rt = 0.40
+            outdoor_lamps.append({
+                "p": [round(gx, 3), round(gy, 3), round(gz, 3)],
+                "kind": rt_k,
+                "energy": round(e_rt, 3),
+                "range": round(r_rt, 2),
+                "specular": round(sp_rt, 3),
+                "rain_fx": 1,
+            })
+
+    # Explicit diffuse-only auxiliary bounce fills (specular=0.0, rain_fx=0: excluded from _rain_lamps & halo MultiMesh)
+    for fx, fy, fz, fe, fr in (
+        (0.0, 2.95, 53.6, 0.78, 10.5),     # Jinde Porch covered dynamic fill
+        (0.0, 3.15, -42.24, 0.62, 9.0),    # Gewu Canopy covered dynamic fill
+        (-6.1, 0.55, 91.2, 0.65, 8.5),     # Honor Wall recessed ground wash
+        (102.0, 4.60, -78.0, 1.45, 20.0),  # Canteen Entrance plaza bounce fill
+    ):
+        outdoor_lamps.append({
+            "p": [round(fx, 3), round(fy, 3), round(fz, 3)],
+            "kind": "fill",
+            "energy": round(fe, 3),
+            "range": round(fr, 2),
+            "specular": 0.0,
+            "rain_fx": 0,
+        })
+    n_rain_fx = sum(1 for ol in outdoor_lamps if ol["rain_fx"] == 1)
+    log(
+        f"Exported unified outdoor_lamps: {len(outdoor_lamps)} total "
+        f"({n_rain_fx} physical fixture-locked rain_fx=1, {len(outdoor_lamps) - n_rain_fx} diffuse-only fill rain_fx=0)"
+    )
+
+    off_boxes_rounded = [[round(v, 3) for v in b] for b in night_off_boxes]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        json.dumps(
+            {"version": 3, "lights": out_lights, "probes": probes, "night_off_boxes": off_boxes_rounded},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ),
+        encoding="utf-8",
+    )
+    jinde_stats = ", ".join(f"F{fl}={zone_counts.get(f'Zone_Jinde_F{fl}', 0)}" for fl in range(1, 7))
+    ew_ne = ", ".join(
+        f"F{fl}={sum(l['ne'] for l in out_lights if l['z'] == f'Zone_EastWing_F{fl}'):.2f}"
+        for fl in range(1, 7)
+    )
+    ww_ne = ", ".join(
+        f"F{fl}={sum(l['ne'] for l in out_lights if l['z'] == f'Zone_WestWing_F{fl}'):.2f}"
+        for fl in range(1, 7)
+    )
+    gw_ne = ", ".join(
+        f"F{fl}={sum(l['ne'] for l in out_lights if l['z'] == f'Zone_Gewu_F{fl}'):.2f}"
+        for fl in range(1, 6)
+    )
+    ew2_corr_xs = sorted(
+        round(l["p"][0], 2)
+        for l in out_lights
+        if l["z"] == "Zone_EastWing_F2" and l["c"] == 1 and -22.0 <= l["p"][2] <= 22.0
+    )
+    log(
+        f"Exported bake luminaires: {total_light_inst} Lv2 'light' insts -> {extracted_count} ceiling luminaires "
+        f"-> {len(out_lights)} clustered SpotLight3Ds ({night_off_light_count} night-off across {len(off_boxes_rounded)} boxes) "
+        f"+ {len(probes)} LightmapProbes across {len(zone_counts)} zones ({jinde_stats})"
+    )
+    log(f"Night energy sums | EastWing: {ew_ne} | WestWing: {ww_ne} | Gewu: {gw_ne}")
+    log(f"EastWing F2 corridor/door X (z in [-22,22]): {ew2_corr_xs}")
+    if skipped_unmapped:
+        skipped_str = ", ".join(f"{k}:{v}" for k, v in sorted(skipped_unmapped.items()))
+        log(f"Skipped unmapped horizontal light groups: {skipped_str}")
+    return off_boxes_rounded, outdoor_lamps
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--force", action="store_true")
@@ -1935,6 +4698,14 @@ def main():
     campus_data = json.loads((EXPORT_DIR / "CampusData.json").read_text("utf-8"))
     nodes = manifest["nodes"]
     materials = manifest["materials"]
+    light_base = next((m for m in materials if m.get("name") == "light"), None)
+    if light_base is not None:
+        existing_mat_names = {m.get("name") for m in materials}
+        for extra_name in ("light_corr", "light_outdoor"):
+            if extra_name not in existing_mat_names:
+                cloned = copy.deepcopy(light_base)
+                cloned["name"] = extra_name
+                materials.append(cloned)
     baked_descs = manifest["bakedMeshes"]
 
     # Load baked geometry binary
@@ -2212,6 +4983,17 @@ def main():
     # Copy gameplay, materials meta, optional student crowd, and UI images
     DATA_OUT_DIR.mkdir(parents=True, exist_ok=True)
     shutil.copy2(EXPORT_DIR / "CampusData.json", DATA_OUT_DIR / "campus_data.json")
+    night_off_boxes, outdoor_lamps = export_indoor_lights(
+        manifest, campus_data, expander, top_ancestor_name, DATA_OUT_DIR / "bake_luminaires.json", static_nodes=static_nodes
+    )
+    cd_out_path = DATA_OUT_DIR / "campus_data.json"
+    cd_out_doc = json.loads(cd_out_path.read_text(encoding="utf-8"))
+    cd_out_doc["night_off_boxes"] = night_off_boxes
+    cd_out_doc["outdoor_lamps"] = outdoor_lamps
+    cd_out_path.write_text(json.dumps(cd_out_doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    old_il = DATA_OUT_DIR / "indoor_lights.json"
+    if old_il.exists():
+        old_il.unlink()
     school_day_src = EXPORT_DIR / "SchoolDay.json"
     students_src = EXPORT_DIR / "Students.bytes"
     if args.with_students and school_day_src.exists() and students_src.exists():
@@ -2234,6 +5016,84 @@ def main():
         shutil.copy2(ui_png, UI_OUT_DIR / ui_png.name)
 
     log(f"Done in {time.time() - t0:.2f} s -> {OUT_DIR.relative_to(REPO_ROOT)}")
+
+
+def _pack_box_uv2_shelf(box_face_specs: list, margin: int = 2, max_dim: int = 2048):
+    """Shelf-pack per-face rectangles for pure 6-face boxes (zero vertex splitting).
+
+    box_face_specs: list of (item_idx, face_idx, w_px, h_px).
+    Returns: (uv2_rects_dict[(item_idx, face_idx)] = (u0, v0, du, dv), atlas_w, atlas_h, util)
+    """
+    if not box_face_specs:
+        return {}, 16, 16, 0.0
+
+    # Sort tallest first for tight shelf packing
+    sorted_specs = sorted(box_face_specs, key=lambda x: (-x[3], -x[2]))
+    total_area = sum((w + margin) * (h + margin) for _, _, w, h in sorted_specs)
+    side_est = max(64, int(math.ceil(math.sqrt(total_area * 1.18))))
+    side_est = min(max_dim, ((side_est + 15) // 16) * 16)
+
+    def try_pack(atlas_w: int, scale: float):
+        x = margin
+        y = margin
+        shelf_h = 0
+        placed = []
+        for it_i, f_i, fw, fh in sorted_specs:
+            pw = max(2, int(math.ceil(fw * scale)))
+            ph = max(2, int(math.ceil(fh * scale)))
+            if pw + margin * 2 > atlas_w:
+                return None, 0
+            if x + pw + margin > atlas_w:
+                x = margin
+                y += shelf_h + margin
+                shelf_h = 0
+            placed.append((it_i, f_i, x, y, pw, ph))
+            x += pw + margin
+            if ph > shelf_h:
+                shelf_h = ph
+        used_h = y + shelf_h + margin
+        return placed, used_h
+
+    atlas_w = side_est
+    atlas_h = max_dim + 1
+    placed = None
+    scale = 1.0
+    for _ in range(22):
+        res, used_h = try_pack(atlas_w, scale)
+        if res is not None and used_h <= max_dim:
+            placed = res
+            atlas_h = max(16, ((used_h + 15) // 16) * 16)
+            # If much taller than wide, try wider width once
+            if atlas_h > atlas_w * 1.5 and atlas_w < max_dim:
+                w2 = min(max_dim, ((int(math.ceil(math.sqrt(atlas_w * atlas_h))) + 15) // 16) * 16)
+                res2, used_h2 = try_pack(w2, scale)
+                if res2 is not None and used_h2 <= max_dim:
+                    atlas_w = w2
+                    placed = res2
+                    atlas_h = max(16, ((used_h2 + 15) // 16) * 16)
+            break
+        if atlas_w < max_dim:
+            atlas_w = min(max_dim, ((int(atlas_w * 1.28) + 15) // 16) * 16)
+        else:
+            scale *= 0.88
+    if placed is None:
+        raise RuntimeError("Failed to pack box UV2 atlas within max_dim")
+
+    inv_w = 1.0 / float(atlas_w)
+    inv_h = 1.0 / float(atlas_h)
+    rects = {}
+    used_area = 0
+    for it_i, f_i, px, py, pw, ph in placed:
+        rects[(it_i, f_i)] = (
+            (px + 0.5) * inv_w,
+            (py + 0.5) * inv_h,
+            max(pw - 1.0, 0.5) * inv_w,
+            max(ph - 1.0, 0.5) * inv_h,
+        )
+        used_area += pw * ph
+    util = float(used_area) / float(atlas_w * atlas_h)
+    return rects, atlas_w, atlas_h, util
+
 
 
 if __name__ == "__main__":
